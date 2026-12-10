@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/CSweet.Agent.GenerativeArtist/CSweet.Agent.GenerativeArtist.csproj" />
+  <Project Path="tests/CSweet.Agent.GenerativeArtist.Tests/CSweet.Agent.GenerativeArtist.Tests.csproj" />
+</Solution>

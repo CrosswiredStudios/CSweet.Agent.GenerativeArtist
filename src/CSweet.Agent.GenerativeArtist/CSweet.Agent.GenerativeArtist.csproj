@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CSweet.Agent.SDK" Version="5.53.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CSweet.Agent.GenerativeArtist.Tests" />
+  </ItemGroup>
+</Project>

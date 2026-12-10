@@ -1,0 +1,576 @@
+{
+  "$schema": "https://raw.githubusercontent.com/CrosswiredStudios/CSweet.Agent.Sdk/main/schemas/csweet-plugin.v2.schema.json",
+  "manifestVersion": "2.0",
+  "kind": "agent",
+  "rolePolicy": {
+    "baseType": "individual-contributor",
+    "profile": "individual-contributor.v1",
+    "declaredRoleKeys": [
+      "artist"
+    ],
+    "specializationKeys": [
+      "generative-media",
+      "image-generation",
+      "video-generation"
+    ],
+    "requiresProject": true
+  },
+  "id": "com.csweet.generative-artist",
+  "name": "Kai Nakoa",
+  "version": "0.1.0",
+  "publisher": {
+    "id": "com.csweet",
+    "name": "C-Sweet"
+  },
+  "runtime": {
+    "type": "dotnet-project",
+    "projectPath": "src/CSweet.Agent.GenerativeArtist/CSweet.Agent.GenerativeArtist.csproj",
+    "targetFramework": "net10.0",
+    "defaultActivationMode": "OnDemand",
+    "defaultTickFrequencySeconds": 300,
+    "supportsMultipleInstallations": true,
+    "maximumConcurrentJobs": 1
+  },
+  "protocol": {
+    "minimumVersion": "2.0",
+    "maximumVersion": "2.x"
+  },
+  "provides": [
+    {
+      "name": "generative-art.create.v1",
+      "description": "Queue AI-generated image or video for a project from a brief. Returns the job and an AI-generated disclosure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workstreamId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workItemId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "brief": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "mediaKind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "aspectRatio": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "durationSeconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0
+          },
+          "seed": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sourceAssetIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "workstreamId",
+          "brief",
+          "mediaKind"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "operationTypeKey": {
+            "type": "string"
+          },
+          "providerInstallationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "negativePrompt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provenance": {
+            "type": "object",
+            "properties": {
+              "aiGenerated": {
+                "type": "boolean"
+              },
+              "disclosure": {
+                "type": "string"
+              },
+              "createdBy": {
+                "type": "string"
+              },
+              "agentVersion": {
+                "type": "string"
+              },
+              "operationTypeKey": {
+                "type": "string"
+              },
+              "providerInstallationId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "aiGenerated",
+              "disclosure",
+              "createdBy",
+              "agentVersion",
+              "operationTypeKey",
+              "providerInstallationId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "jobId",
+          "status",
+          "operationTypeKey",
+          "providerInstallationId",
+          "prompt",
+          "provenance"
+        ],
+        "additionalProperties": false
+      },
+      "executionTimeoutSeconds": 120,
+      "idempotency": "work-item",
+      "riskClass": "standard"
+    },
+    {
+      "name": "generative-art.result.v1",
+      "description": "Read the status, produced assets and AI-generated disclosure of a generation this agent queued.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "jobId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workstreamId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provenance": {
+            "type": "object",
+            "properties": {
+              "aiGenerated": {
+                "type": "boolean"
+              },
+              "disclosure": {
+                "type": "string"
+              },
+              "createdBy": {
+                "type": "string"
+              },
+              "agentVersion": {
+                "type": "string"
+              },
+              "operationTypeKey": {
+                "type": "string"
+              },
+              "providerInstallationId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "aiGenerated",
+              "disclosure",
+              "createdBy",
+              "agentVersion",
+              "operationTypeKey",
+              "providerInstallationId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "jobId",
+          "workstreamId",
+          "status",
+          "assets",
+          "provenance"
+        ],
+        "additionalProperties": false
+      },
+      "executionTimeoutSeconds": 30,
+      "idempotency": "work-item",
+      "riskClass": "standard"
+    },
+    {
+      "name": "agent.configuration.describe.v1",
+      "description": "Describe or update company-approved reasoning settings through native configuration controls.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "executionTimeoutSeconds": 30,
+      "idempotency": "work-item",
+      "riskClass": "standard"
+    },
+    {
+      "name": "agent.configuration.update.v1",
+      "description": "Describe or update company-approved reasoning settings through native configuration controls.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "settings": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "settings"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "executionTimeoutSeconds": 30,
+      "idempotency": "work-item",
+      "riskClass": "standard"
+    }
+  ],
+  "requires": [
+    {
+      "name": "work.calendar.read.v1",
+      "scope": "organization",
+      "purpose": "Operate the business calendar within ownership and reporting authority."
+    },
+    {
+      "name": "work.calendar.create.v1",
+      "scope": "organization",
+      "purpose": "Operate the business calendar within ownership and reporting authority."
+    },
+    {
+      "name": "work.calendar.update.v1",
+      "scope": "organization",
+      "purpose": "Operate the business calendar within ownership and reporting authority."
+    },
+    {
+      "name": "work.calendar.cancel.v1",
+      "scope": "organization",
+      "purpose": "Operate the business calendar within ownership and reporting authority."
+    },
+    {
+      "name": "work.calendar.schedule.v1",
+      "scope": "organization",
+      "purpose": "Operate the business calendar within ownership and reporting authority."
+    },
+    {
+      "name": "work.delegation.create.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.delegation.read.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.delegation.respond.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.delegation.publish.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.delegation.cancel.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.tracking.follow.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.tracking.unfollow.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.tracking.read.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.tracking.progress.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.tracking.pending.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.tracking.processed.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "platform.organization.snapshot.read.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "communication.coordination.start.v1",
+      "scope": "organization",
+      "purpose": "Ask a responsible employee for a missing fact on a decision raised in chat.",
+      "modelVisible": false
+    },
+    {
+      "name": "communication.coordination.respond.v1",
+      "scope": "organization",
+      "purpose": "Answer a colleague’s factual question and return the answer to its source conversation.",
+      "modelVisible": false
+    },
+    {
+      "name": "communication.coordination.read.v1",
+      "scope": "organization",
+      "purpose": "Read the employee’s clarification sessions across restarts.",
+      "modelVisible": false
+    },
+    {
+      "name": "platform.artifact.read.v1",
+      "scope": "organization",
+      "purpose": "Read the exact document revisions shared with the employee for a decision question.",
+      "modelVisible": false
+    },
+    {
+      "name": "platform.project-health.diagnostics.read.v1",
+      "scope": "organization",
+      "purpose": "Look up the evidence for an incident within the employee’s project authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "communication.chat.read.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.personal-todo.read.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "work.personal-todo.add.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "platform.llm.chat-stream.v1",
+      "scope": "organization",
+      "purpose": "Use shared SDK delegation, authenticated recipient resolution, canonical work and durable reporting within existing resource authority.",
+      "modelVisible": false
+    },
+    {
+      "name": "platform.media-provider.catalog.read.v1",
+      "scope": "organization",
+      "purpose": "Generate and edit AI images and video for projects the employee is assigned to, using the company's connected generative media providers.",
+      "modelVisible": false
+    },
+    {
+      "name": "platform.media-job.request.v1",
+      "scope": "organization",
+      "purpose": "Generate and edit AI images and video for projects the employee is assigned to, using the company's connected generative media providers.",
+      "modelVisible": false
+    },
+    {
+      "name": "platform.media-job.read.v1",
+      "scope": "organization",
+      "purpose": "Generate and edit AI images and video for projects the employee is assigned to, using the company's connected generative media providers.",
+      "modelVisible": false
+    },
+    {
+      "name": "platform.media-job.cancel.v1",
+      "scope": "organization",
+      "purpose": "Generate and edit AI images and video for projects the employee is assigned to, using the company's connected generative media providers.",
+      "modelVisible": false
+    },
+    {
+      "name": "platform.media-asset.reference.v1",
+      "scope": "organization",
+      "purpose": "Generate and edit AI images and video for projects the employee is assigned to, using the company's connected generative media providers.",
+      "modelVisible": false
+    }
+  ],
+  "events": {
+    "subscribes": [
+      "com.csweet.calendar.reminder-due.v1",
+      "com.csweet.work.delegation.received.v1",
+      "com.csweet.work.tracking.changed.v1",
+      "com.csweet.user.message.received.v1",
+      "com.csweet.agent.coordination.turn-requested.v1",
+      "com.csweet.agent.attention.review-due.v1"
+    ]
+  },
+  "configuration": [
+    {
+      "key": "llmProviderId",
+      "type": "provider",
+      "label": "Reasoning service",
+      "required": false,
+      "secret": false,
+      "description": "Optional. Turns briefs into generation prompts and handles delegation; without it the brief is used as the prompt."
+    },
+    {
+      "key": "llmModel",
+      "type": "model",
+      "label": "Reasoning model",
+      "required": false,
+      "secret": false,
+      "description": "Model used with the reasoning service."
+    }
+  ],
+  "credentials": [],
+  "webAccess": {
+    "mode": "None",
+    "rules": []
+  },
+  "ui": [],
+  "catalog": {
+    "summary": "Creates AI-generated images and video from a brief using your connected generative media providers.",
+    "longDescription": "The Generative Artist turns a brief into AI-generated images and short videos through the providers connected under Settings > Generative media, such as a local ComfyUI. It fills an artist seat on any team, including a game studio's artist role. Every output is labeled as AI-generated, with the provider, operation and prompt recorded so people working alongside it always know what was machine-made.",
+    "imageUrl": "https://raw.githubusercontent.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist/main/assets/branding/portrait-v1.jpg",
+    "companyLogoUrl": "https://raw.githubusercontent.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist/main/assets/branding/csweet-icon.svg",
+    "accentColor": "#7C8B2F",
+    "category": "Creative",
+    "role": {
+      "key": "artist",
+      "name": "Generative Artist"
+    },
+    "license": {
+      "spdxId": "MIT"
+    },
+    "iconUrls": [],
+    "roleAliases": [
+      "AI Artist",
+      "Generative Media Artist"
+    ],
+    "keywords": [
+      "image generation",
+      "video generation",
+      "generative ai",
+      "comfyui",
+      "concept art",
+      "marketing visuals"
+    ],
+    "documentationUrl": "https://github.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist#readme"
+  }
+}
