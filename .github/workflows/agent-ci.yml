@@ -1,0 +1,51 @@
+name: agent-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+      NUGET_PACKAGES: ${{ runner.temp }}/clean-packages
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify manifest, implementation, and release notes agree
+        shell: pwsh
+        run: |
+          $manifest = Get-Content csweet-plugin.json -Raw | ConvertFrom-Json
+          $version = [string]$manifest.version
+          if ([string]::IsNullOrWhiteSpace($version)) { throw "csweet-plugin.json has no version." }
+          $project = [xml](Get-Content src/CSweet.Agent.GenerativeArtist/CSweet.Agent.GenerativeArtist.csproj)
+          $projectVersion = [string]($project.Project.PropertyGroup | Where-Object Version | Select-Object -First 1).Version
+          if ($projectVersion -ne $version) { throw "csproj version $projectVersion does not match manifest version $version." }
+          $agent = Get-Content src/CSweet.Agent.GenerativeArtist/GenerativeArtistAgent.cs -Raw
+          if ($agent -notmatch "AgentVersion = `"$([regex]::Escape($version))`"") { throw "GenerativeArtistAgent.AgentVersion does not match manifest version $version." }
+          if (-not (Test-Path "releases/$version.md")) { throw "Missing releases/$version.md for version $version." }
+          $heading = (Get-Content "releases/$version.md" -TotalCount 1).Trim()
+          if ($heading -ne "# $version") { throw "releases/$version.md heading '$heading' does not match version $version." }
+      - name: Restore
+        run: dotnet restore CSweet.Agent.GenerativeArtist.slnx
+      - name: Test
+        run: dotnet test CSweet.Agent.GenerativeArtist.slnx -c Release --no-restore
+      - name: Self-test
+        run: dotnet run --project src/CSweet.Agent.GenerativeArtist -c Release --no-restore -- --self-test
