@@ -31,6 +31,11 @@ public sealed partial class GenerativeArtistAgent
         a technique from inpaint, outpaint, remove-background, replace-background, pose, depth, sketch, character,
         tile, sprites, transparent, reference, first-last, extend, restyle, stabilize, tracking, captions, narration,
         soundtrack, storyboard, multi-shot, upscale. Select upscale only for explicit AI super-resolution.
+        For an existing still use edit with remove-background for a transparent cutout, or edit
+        with upscale for AI enlargement. Preserve the original subject. For NEW artwork on a
+        transparent background use image with transparent and describe an isolated subject against
+        a plain contrasting backdrop without shadows, checkerboards or scenery. Ordinary resizing
+        without AI uses finish. Do not silently combine multiple image tools in a single edit.
         Use animate for workflows with video output and source files, including video-to-video edits.
         A regular image edit, animation, export, thumbnail or request for variations needs no technique.
         action is image, video, edit, animate, finish, review, clarify, or reply.
@@ -79,6 +84,8 @@ public sealed partial class GenerativeArtistAgent
                 if (x.Action is not ("image" or "video" or "edit" or "animate" or "finish"))
                     throw new AgentModelJsonException("Choose a supported action and provide a short reply for clarification.");
                 if (x.Technique is "stabilize" or "tracking") x = x with { Action="finish" };
+                if (x.Technique is "upscale" or "remove-background" || x.Technique == "transparent" && x.Action is "finish" or "edit")
+                    x = x with { Action="edit", Technique=x.Technique == "transparent" ? "remove-background" : x.Technique };
                 var draft = PromptWriter.Normalize(new(x.Prompt ?? "", x.NegativePrompt));
                 return x with { Prompt = draft.Prompt, NegativePrompt = draft.NegativePrompt };
             }
@@ -188,7 +195,7 @@ public sealed partial class GenerativeArtistAgent
                 var option = Regex.Match(current, @"\b(?:option|number|variation)\s+(\d+|one|two|three|four)\b",RegexOptions.IgnoreCase);
                 var source = attached.Length > 0 ? attached : version.Success
                     ? groups.Reverse().ElementAtOrDefault(ExportPlanner.Number(version.Groups[1].Value.ToLowerInvariant())-1) ?? []
-                    : groups.FirstOrDefault(g => choice.Action == "finish" || choice.Technique != null || g.Any(IsImage)) ?? [];
+                    : groups.FirstOrDefault(g => choice.Action == "finish" || choice.Technique != null && !IsImageTool(choice.Technique) || g.Any(IsImage)) ?? [];
                 if (option.Success)
                 {
                     var index = ExportPlanner.Number(option.Groups[1].Value.ToLowerInvariant())-1;
@@ -224,6 +231,8 @@ public sealed partial class GenerativeArtistAgent
             var exportPlan = CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),project,current,request.Production).Production!;
             var sizes = string.Join(", ", exportPlan.Exports.Where(e => e.Width.HasValue).Select(e => $"{e.Width} x {e.Height}"));
             var sizing = sizes.Length > 0 ? $" ({sizes})" : "";
+            if (request.Technique == "upscale" && sizing.Length == 0) sizing = $" ({UpscaleFactor(current)}x AI upscale)";
+            if (request.Technique is "transparent" or "remove-background") sizing += " with a transparent background";
             var resample = !exportPlan.Local && exportPlan.Exports.Any(e => e.Width > request.Width || e.Height > request.Height)
                 ? " I will resize the render to the requested dimensions." : "";
             var delay = exportPlan.DelayMinutes>0 ? $" Scheduled to start in {exportPlan.DelayMinutes} minutes." : "";
@@ -242,8 +251,10 @@ public sealed partial class GenerativeArtistAgent
         bool sourceVideo = false)
     {
         bool extend = choice.Technique == "extend";
+        if (IsImageTool(choice.Technique) && sourceVideo)
+            throw new ArgumentException("Choose one still image for this operation.");
         var request = ExportPlanner.Build(extend ? "animate" : choice.Action, choice.Prompt!, text, project, item, sources, sourceVideo,
-            stabilize:choice.Technique=="stabilize")
+            stabilize:choice.Technique=="stabilize", preserveSourceSize: IsImageTool(choice.Technique) && sources?.Length == 1)
             with { Brief=text, Technique = choice.Action == "finish" || extend ? null : choice.Technique };
         if (!extend) return request;
         if (!sourceVideo || sources?.Length != 1 || request.Production?.Variants != 1)

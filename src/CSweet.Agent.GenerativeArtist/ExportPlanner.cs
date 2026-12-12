@@ -23,7 +23,7 @@ internal static class ExportPlanner
         ? Number(text) : double.Parse(text, CultureInfo.InvariantCulture);
 
     internal static CreateArtRequest Build(string action, string prompt, string brief, Guid project, Guid? item,
-        Guid[]? sources, bool sourceVideo, bool stabilize = false)
+        Guid[]? sources, bool sourceVideo, bool stabilize = false, bool preserveSourceSize = false)
     {
         var text = brief.ToLowerInvariant();
         string Find(string pattern, int group = 0) => Regex.Match(text,pattern,RegexOptions.CultureInvariant,
@@ -67,7 +67,7 @@ internal static class ExportPlanner
             if (Has(@"\b(square)\b")) sizes.Add((1024,1024));
             else if (Has(@"\b(vertical|portrait)\b")) sizes.Add((576,1024));
             else if (Has(@"\b(widescreen|landscape format)\b")) sizes.Add((1024,576));
-            else if (!local) sizes.Add(video ? (1024,576) : (1024,1024));
+            else if (!local && !preserveSourceSize) sizes.Add(video ? (1024,576) : (1024,1024));
         }
         if (local && sizes.Count == 0 && Has(@"\b(upscale|resize|crop)\b") && !Has(@"crop rectangle|preset\s*:"))
             throw new ArgumentException("What pixel dimensions or aspect ratio do you want?");
@@ -89,7 +89,7 @@ internal static class ExportPlanner
         if (length is <= 0 or > 120 || start > 3600 || fps != "" && Number(fps) is < 1 or > 60)
             throw new ArgumentException("Choose up to 120 seconds, a valid time range and 1 to 60 fps.");
 
-        var speed = Find(@"\b(\d+(?:\.\d+)?)x\s*(?:speed|faster|slower)?\b",1);
+        var speed = video ? Find(@"\b(\d+(?:\.\d+)?)x\s*(?:speed|faster|slower)?\b",1) : "";
         var max = Find(@"\b(?:below|under|less than|max)\s*(\d+)\s*kb\b",1);
         var size = Find(@"\b(?:font size |size )(\d+)\b",1);
         var title = Regex.Match(brief,"(?i)(?:text|words|caption|title|overlay|watermark|add)\\s+[\"\\u201c]([^\"\\u201d]+)[\"\\u201d]");
@@ -129,8 +129,8 @@ internal static class ExportPlanner
         var canvas = width == height ? (1024,1024) : width > height ? (1024,576) : (576,1024);
         if (video && width == height) canvas = (768,768);
         return new(project,prompt,video ? "video":"image",item,
-            local ? null : canvas.Item1 == canvas.Item2 ? "1:1" : canvas.Item1 > canvas.Item2 ? "16:9":"9:16",
-            local ? null : canvas.Item1,local ? null : canvas.Item2,length,
+            local || preserveSourceSize ? null : canvas.Item1 == canvas.Item2 ? "1:1" : canvas.Item1 > canvas.Item2 ? "16:9":"9:16",
+            local || preserveSourceSize ? null : canvas.Item1,local || preserveSourceSize ? null : canvas.Item2,length,
             seed == "" ? null : Number(seed),sources,new(exports,local,combine,count,
                 Has(@"\bdraft\b") ? "draft" : Has(@"\bproduction\b") ? "production" : "standard",
                 Has(@"\blocal.only\b"),DelayMinutes:delay));

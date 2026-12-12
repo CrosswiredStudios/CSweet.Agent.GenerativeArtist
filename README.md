@@ -5,7 +5,7 @@ Creates AI-generated images and video from a brief using the company's connected
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `0.4.0` |
+| Agent version | `0.5.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
 | Specializations | `generative-media`, `image-generation`, `video-generation` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `work.execution.run` |
@@ -58,9 +58,21 @@ Message Kai directly to create a still or clip, revise a single attached image, 
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
 
-## Media production in 0.4.0
+## Media production in 0.5.0
 
 Install Headquarters with the media.production.v1 catalog entry and FFmpeg and FFprobe on the worker PATH. Configure an editing operation even for a local edit. Headquarters checks access through that operation and skips the provider call for a mechanical transform. The reasoning model still handles conversation. Use a vision-capable model for review and smart cropping.
+
+### AI image tools
+
+- "Create a red teapot on a transparent background." Kai requests new artwork and a verified cutout in one provider job.
+- "Remove the background from this image." Attach one still, select a library image or refer to a previous result. The subject keeps its original size unless you specify dimensions.
+- "Use AI to upscale this image 2x." Choose 2x (default) or 4x. Exact export sizes still apply after enlargement. An ordinary resize uses the local export path.
+
+These requests need Headquarters with imageTools in media.production.v1, a local ComfyUI image generation or editing operation with SaveImage selected, and the matching BiRefNet or Real-ESRGAN weights documented with the H3 samples. Existing source edits use the image tools directly without diffusion. Supply a still PNG, WebP or JPEG. For AI enlargement, first resize sources larger than 1,048,576 pixels or 2048 pixels per side. Use PNG or WebP output to preserve transparency. A failed foreground check asks for a clearer subject. Processing a second tool takes a follow-up request.
+
+For generative-art.create.v1, use mediaKind image and production such as
+`{"exports":[{"format":"png"}],"imageTool":"cutout","localOnly":true}`.
+Omit sourceAssetIds for a new transparent illustration or supply one authorized image to remove its background. For enlargement use one image and imageTool upscale2x or upscale4x. The agent also accepts technique transparent, remove-background or upscale. These three use the local image tools in place of a workflow name tag.
 
 Examples to send in Communications
 
@@ -92,7 +104,7 @@ For structured local video edits, set stabilize on an export or supply subjectPa
 
 For one delayed start use 1 to 1440 minutes or 1 to 24 hours. Structured callers can set delayMinutes on production. Schedule assignments at the work item level. A review-only assignment checks project evidence and returns findings without rendering.
 
-The output dimensions are separate from the generation canvas. A large delivery can include Lanczos resampling. Select a configured [upscale] workflow for model-based enhancement. Cover crops by default, contain pads, and stretch requires an explicit request. Use crop rectangle x,y,width,height for a pixel crop from the upper left. A smart crop chooses a fixed focus from visual evidence. Video review samples six frames and cannot guarantee motion continuity.
+The output dimensions are separate from the generation canvas. A large delivery can include Lanczos resampling. Ask for an AI upscale for model-based enhancement. Cover crops by default, contain pads, and stretch requires an explicit request. Use crop rectangle x,y,width,height for a pixel crop from the upper left. A smart crop chooses a fixed focus from visual evidence. Video review samples six frames and cannot guarantee motion continuity.
 
 For structured requests, add a production object to generative-art.create.v1 and supply authorized sourceAssetIds for edits. For example, to preserve the whole composition and make a second square crop, use
 

@@ -43,6 +43,25 @@ public sealed class GenerativeArtistAgentTests
     public void OperationTypeKey_IsComputedByCode(string kind, bool edit, string expected) =>
         Assert.Equal(expected, GenerativeArtistAgent.OperationTypeKeyFor(kind, edit));
 
+    [Theory]
+    [InlineData("AI upscale 4x", "upscale4x")]
+    [InlineData("AI upscale 2x then fit 1024 x 512", "upscale2x")]
+    [InlineData("AI upscale 3x", null)]
+    [InlineData("AI upscale x2.5", null)]
+    public async Task Structured_upscale_requires_a_supported_factor(string brief, string? expected)
+    {
+        var requests = new List<RequestMediaJobRequest>();
+        var provider = Provider(ProviderA, MediaOperationTypeKeys.ImageEditV1) with {
+            ConfigurationSchemas = JsonSerializer.SerializeToElement(new Dictionary<string,object>
+                { ["media.production.v1"] = new { localProvider = true, imageTools = true } }) };
+        var runtime = Runtime([provider], requests);
+        var result = await runtime.ExecuteCapabilityAsync(new GenerativeArtistAgent(), GenerativeArtistAgent.CreateCapability,
+            new CreateArtRequest(Project, brief, ArtMediaKinds.Image, SourceAssetIds:[Guid.NewGuid()],Technique:"upscale"));
+        Assert.Equal(expected != null,result.Succeeded);
+        if (expected == null) Assert.Empty(requests);
+        else Assert.Equal(expected,Assert.Single(requests).Input.GetProperty("production").GetProperty("imageTool").GetString());
+    }
+
     [Fact]
     public async Task Create_WithSourceAssets_RequestsEditAndForwardsAssets()
     {

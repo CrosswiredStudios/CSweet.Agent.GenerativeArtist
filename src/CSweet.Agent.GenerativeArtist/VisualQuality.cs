@@ -109,7 +109,12 @@ public sealed partial class GenerativeArtistAgent
             var corrected = ExportPlanner.Build(action,check.Correction,brief,Guid.Empty,null,null,false);
             if (corrected.Production is { Variants:1, Exports.Count:1 } correction)
             {
-                corrected = corrected with { Brief=brief, Production = correction with { LocalOnly = true, DelayMinutes = 0 } };
+                // An authorized second render must still deliver an explicitly requested cutout.
+                var transparent = action == "image" && Regex.IsMatch(brief,
+                    @"\b(transparent (?:background|png)|background transparency|no background|without a background|cutout)\b",
+                    RegexOptions.IgnoreCase);
+                corrected = corrected with { Brief=brief, Technique=transparent ? "transparent" : null,
+                    Production = correction with { LocalOnly = true, DelayMinutes = 0 } };
                 var result = await CreateAsync(new(message,CreateCapability,default),corrected,context,token,
                     job.Origin,retryKey,new(check.Correction,null));
                 if (result.Succeeded) return (queued,true);

@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "0.4.0";
+    public const string AgentVersion = "0.5.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -97,6 +97,28 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         if (input.Production is { } plan && (plan.Exports is not { Count: >= 1 and <= 4 } ||
             plan.Exports.Any(e=>e==null) || plan.Variants is < 1 or > 4 || plan.Exports.Count * plan.Variants > budget))
             return AgentWorkResult.Failure($"This installation allows at most {budget} outputs per request.");
+        var imageTool = input.Production?.ImageTool;
+        if (IsImageTool(input.Technique))
+        {
+            var requested = input.Technique == "upscale" ? $"upscale{UpscaleFactor(input.Brief)}x" : "cutout";
+            if (imageTool != null && requested != imageTool ||
+                (input.Technique == "transparent") != (input.SourceAssetIds is not { Count: > 0 }))
+                return AgentWorkResult.Failure("Choose a new transparent image or select one existing image to edit.");
+            imageTool = requested;
+        }
+        if (imageTool != null)
+        {
+            if (imageTool is not ("cutout" or "upscale2x" or "upscale4x") || input.Technique != null && !IsImageTool(input.Technique))
+                return AgentWorkResult.Failure("Choose one image tool. AI enlargement supports 2x or 4x.");
+            var production = input.Production ?? new MediaProduction([new()]);
+            var sources = input.SourceAssetIds?.Count ?? 0;
+            if (input.MediaKind != ArtMediaKinds.Image || production.Local || production.Combine != "single" || input.DurationSeconds.HasValue ||
+                sources > 1 || sources == 1 && production.Variants != 1 || sources == 0 && imageTool != "cutout")
+                return AgentWorkResult.Failure("Use one still image for an edit or generate a new transparent image.");
+            if (production.Exports.Any(e => e.Format is not (null or "png" or "webp") || e.KeyColor != null || e.Frame != null || e.Seconds != null))
+                return AgentWorkResult.Failure("Choose PNG or WebP without a color key for AI image tools.");
+            input = input with { Production = production with { ImageTool = imageTool, LocalOnly = true } };
+        }
         bool localOnly = Settings.GetBoolean("localMediaOnly") || input.Production?.LocalOnly == true ||
             input.Production?.Variants > 1;
         var operationTypeKey = OperationTypeKeyFor(input.MediaKind, isEdit: input.SourceAssetIds is { Count: > 0 });
@@ -108,10 +130,11 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             x.ConfigurationSchemas.ValueKind == JsonValueKind.Object &&
             x.ConfigurationSchemas.TryGetProperty("media.production.v1",out var support) &&
             support.ValueKind == JsonValueKind.Object &&
+            (imageTool == null || support.TryGetProperty("imageTools", out var tools) && tools.ValueKind == JsonValueKind.True) &&
             (!motion || support.TryGetProperty("videoMotion",out var enabled) && enabled.ValueKind == JsonValueKind.True) &&
             (input.Production?.Local == true || !localOnly ||
                 support.TryGetProperty("localProvider",out var local) && local.ValueKind == JsonValueKind.True));
-        if (input.Technique is { Length: > 0 } technique)
+        if (imageTool == null && input.Technique is { Length: > 0 } technique)
         {
             if (!Techniques.Contains(technique)) return AgentWorkResult.Failure("Unknown creative technique.");
             candidates = candidates.Select(p => p with { Operations = p.Operations.Where(o =>
@@ -119,6 +142,8 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                 .Where(p => p.Operations.Any(o => o.OperationTypeKey == operationTypeKey));
         }
         var provider = SelectProvider(candidates, operationTypeKey);
+        if (provider is null && imageTool != null)
+            return AgentWorkResult.Failure("Enable a local " + Describe(operationTypeKey) + " operation with AI image tools in Headquarters.");
         if (provider is null && motion)
             return AgentWorkResult.Failure("Update Headquarters and enable a video editing operation with local motion support.");
         if (provider is null)
@@ -137,7 +162,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         }
         await context.ReportProgressAsync(new { stage = "writing-prompt", message = "Turning the brief into a prompt." }, cancellationToken);
         var settings = Settings;
-        var draft = prompt ?? (input.Production?.Local == true ? PromptWriter.Fallback(input.Brief) : await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
+        var draft = prompt ?? (input.Production?.Local == true || imageTool != null && input.SourceAssetIds?.Count == 1 ? PromptWriter.Fallback(input.Brief) : await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
             input.MediaKind, input.Brief, cancellationToken));
 
         var brand = (Settings.GetString("brandGuidance")+" "+profile.Guidance).Trim();
@@ -189,6 +214,18 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         return AgentWorkResult.Success(new ArtResultResponse(job.Id, job.WorkstreamId, job.Status,
             job.Assets.Select(x => new ArtAsset(x.Id, x.FileName, x.ContentType, x.Size, x.Sha256, x.Width, x.Height, x.DurationSeconds)).ToList(),
             job.ErrorCode, job.ErrorMessage, Provenance(job.OperationTypeKey, job.ProviderInstallationId)));
+    }
+
+    private static bool IsImageTool(string? technique) => technique is "remove-background" or "transparent" or "upscale";
+
+    private static int UpscaleFactor(string text)
+    {
+        var instruction = System.Text.RegularExpressions.Regex.Replace(text,
+            @"(?i)\b\d+\s*[x\u00d7]\s*\d+\b", " ");
+        var factors = System.Text.RegularExpressions.Regex.Matches(instruction,
+            @"(?i)(?<![\w.])(?:(\d+(?:\.\d+)?)\s*[x\u00d7]|[x\u00d7]\s*(\d+(?:\.\d+)?))(?!\w)")
+            .Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Distinct().ToArray();
+        return factors switch { [] or ["2"] => 2, ["4"] => 4, _ => 0 };
     }
 
     internal static string OperationTypeKeyFor(string mediaKind, bool isEdit) => (mediaKind, isEdit) switch

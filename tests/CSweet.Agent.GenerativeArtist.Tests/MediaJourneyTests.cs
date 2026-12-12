@@ -123,9 +123,58 @@ public class MediaJourneyTests
         Assert.Empty(requests);
     }
 
+    [Theory]
+    [InlineData("Remove the background of this image.", "finish", "remove-background", "cutout", false)]
+    [InlineData("Create a PNG of a red kettle on a transparent background.", "image", "transparent", "cutout", false)]
+    [InlineData("Use AI to upscale this image 2x.", "edit", "upscale", "upscale2x", false)]
+    [InlineData("AI upscale the previous image 4x.", "finish", "upscale", "upscale4x", true)]
+    public async Task Image_tools_preserve_source_and_submit_once(string brief,string action,string technique,string tool,bool prior)
+    {
+        var create = action == "image";
+        var input = Setup(brief, attached:!create && !prior, prior:prior, imageTools:true);
+        var id = Guid.NewGuid();
+        var host = Environment.GetEnvironmentVariable("KAI_LIVE") == "1" ? Host(action,true) :
+            new AgentTestHost(new GenerativeArtistAgent { TestModel=()=>new Script(action,technique) },platform,businessId:org.ToString());
+        var result = await host.DeliverEventAsync(CommunicationEvents.MessageReceived,input,id);
+        Assert.True(result.Succeeded,result.Error);
+        await Host(action).DeliverEventAsync(CommunicationEvents.MessageReceived,input,id);
+        var request = Assert.Single(requests);
+        Assert.Equal(provider,request.ProviderInstallationId);
+        var plan = request.Input.GetProperty("production").Deserialize<MediaProduction>(Web)!;
+        Assert.Equal(tool,plan.ImageTool);
+        Assert.True(plan.LocalOnly);
+        Assert.False(plan.Local);
+        var export = Assert.Single(plan.Exports);
+        Assert.Equal(1,export.Speed);
+        if (create) Assert.Equal(MediaOperationTypeKeys.ImageGenerateV1,request.OperationTypeKey);
+        else
+        {
+            Assert.Equal(reference,request.Input.GetProperty("sourceAssetIds")[0].GetGuid());
+            Assert.Equal(MediaOperationTypeKeys.ImageEditV1,request.OperationTypeKey);
+            Assert.Null(export.Width);
+            Assert.Null(export.Height);
+        }
+    }
+
+    [Theory]
+    [InlineData("AI upscale 3x","upscale",false)]
+    [InlineData("AI upscale 2x and 4x","upscale",false)]
+    [InlineData("Remove background as JPEG","remove-background",false)]
+    [InlineData("Remove background","remove-background",true)]
+    public async Task Unsupported_image_tools_do_not_submit(string brief,string technique,bool video)
+    {
+        var input = Setup(brief,attached:true,video:video,imageTools:true);
+        var host = new AgentTestHost(new GenerativeArtistAgent { TestModel=()=>new Script("edit",technique) },platform,businessId:org.ToString());
+        var result = await host.DeliverEventAsync(CommunicationEvents.MessageReceived,input);
+        Assert.True(result.Succeeded,result.Error);
+        Assert.Empty(requests);
+        Assert.Empty(sends); // No asynchronous delivery for a rejected turn.
+        Assert.NotEmpty(platform.Progress);
+    }
+
     private CommunicationAttachment Image(Guid id) => new(Guid.NewGuid(), id, "source.png", "image/png", 12, "hash")
         { MediaAssetId = reference };
-    private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true)
+    private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true, bool imageTools = false)
     {
         var last = Guid.NewGuid();
         var current = new CommunicationMessage(message, 2, chat, Guid.NewGuid(), "Owner", "Human", text, DateTimeOffset.UtcNow)
@@ -137,8 +186,8 @@ public class MediaJourneyTests
         {
             var kind = q.OperationTypeKeys!.Single();
             return Task.FromResult(new MediaProviderSummary[] {
-                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport } }), true),
-                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport } }), true)
+                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools } }), true),
+                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools } }), true)
                 { Operations = [new(operation, "local", kind, true)] } });
         });
         platform.RegisterCapability<ReadMediaJobRequest, MediaJob[]>(PlatformCapabilities.MediaJobRead, (q, _) =>
@@ -268,11 +317,17 @@ public class MediaJourneyTests
         Assert.Single(requests);
     }
 
-    [Fact]
-    public async Task Production_correction_survives_redelivery_without_a_third_render()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Production_correction_survives_redelivery_without_a_third_render(bool transparent)
     {
-        var input=Setup("Make a lighthouse in production quality. Allow one correction.");
-        await Host("image").DeliverEventAsync(CommunicationEvents.MessageReceived,input);
+        var input=Setup("Make a lighthouse in production quality" + (transparent ? " on a transparent background" : "") +
+            ". Allow one correction.",imageTools:transparent);
+        var first = new AgentTestHost(new GenerativeArtistAgent {
+            TestModel=()=>new Script("image",transparent ? "transparent" : null)
+        },platform,businessId:org.ToString());
+        await first.DeliverEventAsync(CommunicationEvents.MessageReceived,input);
         Finish();
         var original=job!;
         var jobs=new Dictionary<string,MediaJob>{{requests.Single().IdempotencyKey,original}};
@@ -283,6 +338,7 @@ public class MediaJourneyTests
             requests.Add(r);
             Assert.Equal(original.Origin,r.Origin);
             Assert.True(r.Input.GetProperty("production").GetProperty("localOnly").GetBoolean());
+            if (transparent) Assert.Equal("cutout",r.Input.GetProperty("production").GetProperty("imageTool").GetString());
             jobs.Add(r.IdempotencyKey,original with { Id=Guid.NewGuid() });
             return Task.FromResult(jobs[r.IdempotencyKey]);
         });
