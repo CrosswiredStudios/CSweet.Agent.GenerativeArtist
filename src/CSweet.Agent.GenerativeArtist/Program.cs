@@ -13,7 +13,7 @@ if (args.Contains("--self-test", StringComparer.Ordinal))
             (_, _) => Task.FromResult<IReadOnlyList<MediaProviderSummary>>(
             [
                 new(providerId, "core.media-provider.comfyuilocal", "1.0.0",
-                    [MediaOperationTypeKeys.ImageGenerateV1], JsonSerializer.SerializeToElement(new { }), true)
+                    [MediaOperationTypeKeys.ImageGenerateV1], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true } }), true)
             ]))
         .RegisterCapability<RequestMediaJobRequest, MediaJob>(
             PlatformCapabilities.MediaJobRequest,

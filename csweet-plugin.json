@@ -17,7 +17,7 @@
   },
   "id": "com.csweet.generative-artist",
   "name": "Kai Nakoa",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -107,6 +107,73 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "production": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Optional validated local or post-generation media exports. See MediaProduction and MediaExport.",
+            "properties": {
+              "exports": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "type": "object"
+                }
+              },
+              "local": {
+                "type": "boolean"
+              },
+              "variants": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              },
+              "quality": {
+                "enum": [
+                  "draft",
+                  "standard",
+                  "production"
+                ]
+              },
+              "combine": {
+                "enum": [
+                  "single",
+                  "join",
+                  "extend",
+                  "crossfade",
+                  "overlay",
+                  "grid"
+                ]
+              },
+              "delayMinutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1440
+              },
+              "localOnly": {
+                "type": "boolean"
+              },
+              "style": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "exports"
+            ],
+            "additionalProperties": false
+          },
+          "technique": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Specialized technique requiring an enabled, tagged workflow."
           }
         },
         "required": [
@@ -769,6 +836,36 @@
       "required": true,
       "secret": false,
       "description": "Required to interpret creative requests and revisions."
+    },
+    {
+      "key": "brandGuidance",
+      "type": "textarea",
+      "label": "Company brand guidance",
+      "required": false
+    },
+    {
+      "key": "maxOutputs",
+      "type": "number",
+      "label": "Maximum outputs per request",
+      "required": false
+    },
+    {
+      "key": "localMediaOnly",
+      "type": "boolean",
+      "label": "Use only local media generation",
+      "required": false
+    },
+    {
+      "key": "reviewOutputs",
+      "label": "Visually review direct chat outputs before delivery",
+      "type": "boolean",
+      "required": false
+    },
+    {
+      "key": "creativeProfiles",
+      "label": "Brand kits and export presets",
+      "type": "textarea",
+      "required": false
     }
   ],
   "credentials": [],

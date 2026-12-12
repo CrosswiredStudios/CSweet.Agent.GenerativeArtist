@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "0.2.0";
+    public const string AgentVersion = "0.3.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -26,7 +26,12 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
 
     protected override AgentConfigurationBuilder Configure(AgentConfigurationBuilder builder) => builder
         .LlmProvider("llmProviderId", "Reasoning service", required: true)
-        .LlmModel("llmModel", "Reasoning model", "llmProviderId", required: true);
+        .LlmModel("llmModel", "Reasoning model", "llmProviderId", required: true)
+        .TextArea("brandGuidance", "Company brand guidance", description: "Approved colors, fonts, visual identity and exclusions.")
+        .TextArea("creativeProfiles", "Brand kits and export presets", description: "Optional JSON with company, project, product and campaign visual settings.")
+        .Number("maxOutputs", "Maximum outputs per request", minimum: 1, maximum: 4, step: 1, defaultValue: 4)
+        .Boolean("localMediaOnly", "Use only local media generation")
+        .Boolean("reviewOutputs", "Visually review direct chat outputs before delivery");
 
     protected override async Task<AgentWorkResult> ExecuteCapabilityCoreAsync(
         AgentCapabilityRequest request, AgentRuntimeContext context, CancellationToken cancellationToken)
@@ -42,6 +47,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                 _ => AgentWorkResult.Failure($"Capability '{request.Capability}' is not supported.")
             };
         }
+        catch (ArgumentException e) { return AgentWorkResult.Failure(e.Message); }
         catch (JsonException)
         {
             return AgentWorkResult.Failure("The request payload is not valid.");
@@ -68,25 +74,73 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         if (input.Width is <= 0 || input.Height is <= 0) return AgentWorkResult.Failure("width and height must be positive.");
         if (input.DurationSeconds is <= 0) return AgentWorkResult.Failure("durationSeconds must be positive.");
 
+        if (input.Production == null && (input.Width.HasValue && input.Height.HasValue || input.DurationSeconds.HasValue))
+        {
+            var delivery = new MediaExport(input.Width,input.Height,Seconds:input.MediaKind == ArtMediaKinds.Video ? input.DurationSeconds : null);
+            if (input.Width.HasValue != input.Height.HasValue)
+                return AgentWorkResult.Failure("Supply both dimensions for an exact export.");
+            input = input with { Production = new([delivery]) };
+            if (input.Width > 1024 || input.Height > 1024)
+            {
+                var (w,h) = input.Width == input.Height ? (1024,1024) : input.Width > input.Height ? (1024,576) : (576,1024);
+                input = input with { Width=w, Height=h };
+            }
+        }
+        var profile = CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),input.WorkstreamId,input.Brief,input.Production);
+        input = input with { Production = profile.Production };
+        if (input.Production?.DelayMinutes is < 0 or > 1440)
+            return AgentWorkResult.Failure("Choose a delay from 0 to 1440 minutes.");
+        if (origin?.AssignmentWorkId != null && input.Production?.DelayMinutes > 0)
+            return AgentWorkResult.Failure("Schedule the work item instead of delaying assigned execution.");
+        var budget = Math.Clamp(Settings.GetInt32("maxOutputs",4),1,4);
+        if (input.Production is { } plan && (plan.Exports is not { Count: >= 1 and <= 4 } ||
+            plan.Variants is < 1 or > 4 || plan.Exports.Count * plan.Variants > budget))
+            return AgentWorkResult.Failure($"This installation allows at most {budget} outputs per request.");
+        bool localOnly = Settings.GetBoolean("localMediaOnly") || input.Production?.LocalOnly == true ||
+            input.Production?.Variants > 1;
         var operationTypeKey = OperationTypeKeyFor(input.MediaKind, isEdit: input.SourceAssetIds is { Count: > 0 });
         var providers = await context.Platform.ReadMediaProvidersAsync(
             new ReadMediaProviderCatalogRequest([operationTypeKey]), cancellationToken);
-        var provider = SelectProvider(providers, operationTypeKey);
+        // Older hosts ignore unknown JSON fields. Do not turn a crop into a generative edit there.
+        var candidates = providers.Where(x => input.Production == null && !localOnly ||
+            x.ConfigurationSchemas.ValueKind == JsonValueKind.Object &&
+            x.ConfigurationSchemas.TryGetProperty("media.production.v1",out var support) &&
+            support.ValueKind == JsonValueKind.Object &&
+            (input.Production?.Local == true || !localOnly ||
+                support.TryGetProperty("localProvider",out var local) && local.ValueKind == JsonValueKind.True));
+        if (input.Technique is { Length: > 0 } technique)
+        {
+            if (!Techniques.Contains(technique)) return AgentWorkResult.Failure("Unknown creative technique.");
+            candidates = candidates.Select(p => p with { Operations = p.Operations.Where(o =>
+                o.Name.Contains($"[{technique}]", StringComparison.OrdinalIgnoreCase)).ToArray() })
+                .Where(p => p.Operations.Any(o => o.OperationTypeKey == operationTypeKey));
+        }
+        var provider = SelectProvider(candidates, operationTypeKey);
         if (provider is null)
             return AgentWorkResult.Failure(
                 $"No connected generative media provider offers {Describe(operationTypeKey)}. " +
+                (input.Technique == null ? "" : $"Enable a compatible [{input.Technique}] workflow. ") +
                 "Ask the owner to add one under Settings > Generative media.");
 
         await context.ReportProgressAsync(new { stage = "writing-prompt", message = "Turning the brief into a prompt." }, cancellationToken);
         var settings = Settings;
-        var draft = prompt ?? await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
-            input.MediaKind, input.Brief, cancellationToken);
+        var draft = prompt ?? (input.Production?.Local == true ? PromptWriter.Fallback(input.Brief) : await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
+            input.MediaKind, input.Brief, cancellationToken));
 
+        var brand = (Settings.GetString("brandGuidance")+" "+profile.Guidance).Trim();
+        if (input.Production?.Local != true && (brand.Length > 0 || input.Production?.Style is { Length: > 0 }))
+        {
+            var guidance = string.Join(" ",new[] { brand, input.Production?.Style }.Where(s => !string.IsNullOrWhiteSpace(s)));
+            if (guidance.Length > 1000) return AgentWorkResult.Failure("Shorten the brand kit to 1000 characters.");
+            var limit = 1980 - guidance.Length;
+            draft = PromptWriter.Normalize(new(draft.Prompt[..Math.Min(limit,draft.Prompt.Length)] + " Visual direction: " + guidance, draft.NegativePrompt));
+        }
         var mediaInput = JsonSerializer.SerializeToElement(new
         {
             prompt = draft.Prompt,
             negativePrompt = draft.NegativePrompt,
             seed = input.Seed,
+            production = input.Production,
             width = input.Width,
             height = input.Height,
             aspectRatio = input.AspectRatio,

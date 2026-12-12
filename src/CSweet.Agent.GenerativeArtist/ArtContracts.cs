@@ -25,7 +25,9 @@ public sealed record CreateArtRequest(
     int? Height = null,
     double? DurationSeconds = null,
     int? Seed = null,
-    IReadOnlyList<Guid>? SourceAssetIds = null);
+    IReadOnlyList<Guid>? SourceAssetIds = null,
+    MediaProduction? Production = null,
+    string? Technique = null);
 
 /// <summary>Result of queueing a generation. The job runs asynchronously on the provider.</summary>
 public sealed record CreateArtResponse(

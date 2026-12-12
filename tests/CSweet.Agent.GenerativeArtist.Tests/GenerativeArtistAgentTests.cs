@@ -192,7 +192,7 @@ public sealed class GenerativeArtistAgentTests
     }
 
     private static MediaProviderSummary Provider(Guid id, string operationTypeKey) =>
-        new(id, "core.media-provider.comfyuilocal", "1.0.0", [operationTypeKey], JsonSerializer.SerializeToElement(new { }), true);
+        new(id, "core.media-provider.comfyuilocal", "1.0.0", [operationTypeKey], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true } }), true);
 
     private static AgentTestRuntime Runtime(IReadOnlyList<MediaProviderSummary> providers, List<RequestMediaJobRequest> requests) =>
         new AgentTestRuntime()

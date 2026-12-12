@@ -22,13 +22,37 @@ public sealed partial class GenerativeArtistAgent
         if (job == null)
         {
             var brief = $"{a.Instructions}\n{a.Item}";
-            var source = a.Evidence.Where(e => e.Kind == "media-asset" && e.ContentType?.StartsWith("image/") == true)
+            var source = a.Evidence.Where(e => e.Kind == "media-asset" && (e.ContentType?.StartsWith("image/") == true || e.ContentType?.StartsWith("video/") == true))
                 .Select(e => Guid.TryParse(e.Value, out var id) ? id : Guid.Empty).Where(x => x != Guid.Empty).Distinct().ToArray();
             var choice = await InterpretAsync(ctx, brief, Array.Empty<string>(), source.Length > 0, false, ct);
             if (choice.Action is "clarify" or "reply") return Block(choice.Reply!);
-            var edit = choice.Action is "edit" or "animate";
-            if (edit && source.Length != 1) return Block("Provide a single source image with the task.");
-            var result = await CreateAsync(work, BuildRequest(choice, brief, a.WorkstreamId, a.ItemId, edit ? source : null),
+            if (choice.Action == "review")
+            {
+                if (source.Length is 0 or > 4) return Block("Provide one to four media files as evidence for review.");
+                try
+                {
+                    List<MediaAssetReference> grants = [];
+                    foreach (var id in source)
+                    {
+                        var grant = await ctx.Platform.ReferenceMediaAssetAsync(new(id,a.WorkstreamId,"media.visual-review.v1"),ct);
+                        if (grant.AssetId != id) return Block("The retained asset could not be verified.");
+                        grants.Add(grant);
+                    }
+                    var inspection = await InspectEvidenceAsync(ctx,a.WorkstreamId,null,brief,grants,ct);
+                    return AgentWorkResult.Success(new WorkExecutionOutcomeV1(a.StageExecutionId,a.AttemptId,
+                        WorkExecutionDispositions.Completed,success,"AI visual review. " + inspection.Findings,
+                        JsonSerializer.SerializeToElement(new { inspection.Findings, sourceAssetIds=source },Web),
+                        grants.Select(g=>new WorkExecutionEvidence("media-asset","Reviewed media",g.AssetId.ToString(),g.ContentType)).ToArray(),[]));
+                }
+                catch (Exception e) when (e is AgentModelJsonException or PlatformCapabilityException or InvalidOperationException)
+                {
+                    return Block("Check access to the source files, their size and the configured vision model.");
+                }
+            }
+            var edit = choice.Action is "edit" or "animate" or "finish";
+            if (edit && source.Length == 0) return Block("Provide source media with the task.");
+            var result = await CreateAsync(work, BuildRequest(choice, brief, a.WorkstreamId, a.ItemId, edit ? source : null,
+                a.Evidence.Any(e => e.Kind == "media-asset" && e.ContentType?.StartsWith("video/") == true)),
                 ctx, ct, new(AssignmentWorkId: work.WorkId), key, new(choice.Prompt!, choice.NegativePrompt));
             if (!result.Succeeded) return Block(result.Error ?? "Generation could not start.");
             return AgentWorkResult.WaitForMedia(result.Value!.Value.Deserialize<CreateArtResponse>(Web)!.JobId);
@@ -37,8 +61,21 @@ public sealed partial class GenerativeArtistAgent
             return Block("The retained job does not match this assignment.");
         if (job.Status is "Running" or "Queued") return AgentWorkResult.WaitForMedia(job.Id);
         if (!Success(job)) return Block(Summary(job));
+        var summary = Summary(job);
+        if (Settings.GetBoolean("reviewOutputs") || a.Instructions?.Contains("production quality",StringComparison.OrdinalIgnoreCase) == true)
+        {
+            try
+            {
+                var review = await InspectAsync(ctx,job,a.Instructions ?? "",ct);
+                summary += "\nVisual review. " + review.Findings;
+            }
+            catch (Exception e) when (e is AgentModelJsonException or PlatformCapabilityException or InvalidOperationException)
+            {
+                return Block("The exported files were retained. Enable an authorized vision model to complete visual review.");
+            }
+        }
         return AgentWorkResult.Success(new WorkExecutionOutcomeV1(a.StageExecutionId, a.AttemptId,
-            WorkExecutionDispositions.Completed, success, Summary(job),
+            WorkExecutionDispositions.Completed, success, summary,
             JsonSerializer.SerializeToElement(new { job.Id, job.Assets, provenance = Provenance(job.OperationTypeKey, job.ProviderInstallationId) }, Web),
             job.Assets.Select(x => new WorkExecutionEvidence("media-asset", x.FileName, x.Id.ToString(), x.ContentType)).ToArray(), []));
 

@@ -5,7 +5,7 @@ Creates AI-generated images and video from a brief using the company's connected
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `0.2.0` |
+| Agent version | `0.3.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
 | Specializations | `generative-media`, `image-generation`, `video-generation` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `work.execution.run` |
@@ -17,9 +17,7 @@ Creates AI-generated images and video from a brief using the company's connected
 ## What it does
 
 The Generative Artist is a generic, hireable artist for any business. It takes a brief, writes a
-prompt for the connected provider, queues the generation, and reports the result. It produces AI
-media only. People may hire human artists alongside it, so every output carries an explicit
-AI-generated disclosure with the provider, operation, prompt and agent version.
+prompt for the connected provider, queues the generation, and reports the result. Kai can also transform retained or uploaded media locally. Results include an AI disclosure. Structured creation returns provider, operation, prompt and agent version.
 
 - `generative-art.create.v1` queues an image or video for a project. Supplying `sourceAssetIds`
   turns the request into an edit. Returns the job ID, the prompt used, and the disclosure.
@@ -36,7 +34,7 @@ either this agent or the specialized Video Game Artist. Preferred specialization
 ## Division of work between code and model
 
 Following the platform's model output contracts, code owns provider selection, the operation type
-key, dimensions, idempotency and provenance. The required reasoning model interprets requests, drafts prompts and asks for clarification. Code resolves one attached or recent image from the authorized conversation.
+key, dimensions, idempotency and provenance. The required reasoning model interprets requests, drafts prompts and asks for clarification. Code resolves attached or retained files in the authorized conversation. It selects specific versions and numbered options, and asks for clarification if the reference is ambiguous.
 
 ## Requested permissions
 
@@ -59,6 +57,55 @@ Select a reasoning service and model during setup. Enable generation and editing
 Message Kai directly to create a still or clip, revise a single attached image, or animate the most recent image in the chat. Kai acknowledges a queued job and posts the result in the same conversation. Delegated work also reports progress and the final outcome. Project tasks release their lease while waiting and return media references as evidence after completion.
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
+
+## Media production in 0.3.0
+
+Install Headquarters with the media.production.v1 catalog entry and FFmpeg and FFprobe on the worker PATH. Configure an editing operation even for a local edit. Headquarters checks access through that operation and skips the provider call for a mechanical transform. The reasoning model still handles conversation. Use a vision-capable model for review and smart cropping.
+
+Examples to send in Communications
+
+- Create two variations of a lighthouse at dawn, 1920x1080 WebP, seed 54.
+- Smart crop option two to 1080x1350. Keep the lighthouse visible.
+- Resize this image to 1280x720 and 800x800 without cropping.
+- Add title "Beacon" at the bottom in #FFFFFF.
+- Trim this video from 2 to 5 seconds at 30 fps.
+- Extend this video by five seconds with a slow pan.
+- Extract the last frame as PNG.
+- Review this video for composition and artifacts.
+- Create a watercolor of a harbor. Start in 30 minutes.
+
+For one delayed start use 1 to 1440 minutes or 1 to 24 hours. Structured callers can set delayMinutes on production. Schedule assignments at the work item level. A review-only assignment checks project evidence and returns findings without rendering.
+
+The output dimensions are separate from the generation canvas. A large delivery can include Lanczos resampling. Select a configured [upscale] workflow for model-based enhancement. Cover crops by default, contain pads, and stretch requires an explicit request. Use crop rectangle x,y,width,height for a pixel crop from the upper left. A smart crop chooses a fixed focus from visual evidence. Video review samples six frames and cannot guarantee motion continuity.
+
+For structured requests, add a production object to generative-art.create.v1 and supply authorized sourceAssetIds for edits. For example, to preserve the whole composition and make a second square crop, use
+
+    {"local":true,"combine":"single","exports":[
+      {"width":1280,"height":720,"fit":"contain","format":"webp"},
+      {"width":800,"height":800,"fit":"cover","anchorX":0.25,"format":"png"}
+    ]}
+
+See MediaExport for the allowed fields. Local combinations are single, grid, overlay, join and crossfade. To continue an MP4 or WebM, use mediaKind video, one source, local false and combine extend. Seconds specifies added duration. The worker sends the last frame to image-conditioned video generation and joins the returned continuation. In other specialized workflows use the technique key with a matching [technique] tag in the owner-configured operation name. The tag selects an existing workflow and supplies no models or weights. Missing workflows produce an actionable error.
+
+### Optional installation settings
+
+| Key | Behavior |
+| --- | --- |
+| brandGuidance | Add visual direction to generation prompts. |
+| creativeProfiles | JSON with enterprise, company, project, product and campaign guidance, typography, watermark text and named export presets. |
+| maxOutputs | Cap variations times export sizes from one through four. |
+| localMediaOnly | Restrict media rendering to local ComfyUI. Configure reasoning and vision separately. |
+| reviewOutputs | Review direct chat results with authorized media references. Drafts skip review. |
+
+Profiles merge in that order. Use project:<workstream GUID>, product:<name> and campaign:<name> keys. The project comes from the assignment. Mention product:atlas, campaign:launch or preset:hero in the brief. A named preset replaces the export list.
+
+    {"company":{"guidance":"Use ocean blues","font":"Serif","color":"FFFFFF"},
+     "campaign:launch":{"watermark":"Beacon","presets":{"hero":[
+       {"width":1920,"height":1080,"format":"webp","maxBytes":600000}]}}}
+
+For a local, single-output text generation in direct chat, request production quality and end with a separate sentence "Allow one correction." Only a material defect may trigger a second generation. A retry uses its own stable request key. Audio tracks can be retained or muted. Soundtrack generation, speech, tracking, pose control and similar techniques need dedicated provider workflows.
+
+Worker limits include 8192 pixels per edge, 16 megapixels, even video dimensions, 120 seconds per export and 128 MiB per file. Local encoding has a 90-second timeout. If the byte limit cannot be met, reduce the dimensions or choose WebP. Enable opt-in live model tests with KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL. For live visual review point KAI_VISION_FIXTURE at a test PNG.
 
 ## Run locally
 
