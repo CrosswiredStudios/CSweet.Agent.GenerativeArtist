@@ -41,6 +41,7 @@ internal static class ExportPlanner
         bool local = action == "finish";
         var frame = Has(@"\blast frame\b") ? "last" : Has(@"\bfirst frame\b") ? "first" :
             Has(@"\b(best frame|thumbnail)\b") && sourceVideo ? "best" : Has(@"\b(extract|grab) (a )?frame\b") ? "first" : null;
+        if (!local) frame=null;
         var format = Find(@"\b(png|jpe?g|webp|gif|mp4|webm)\b");
         if (format == "jpeg") format = "jpg";
         if (format.Length == 0 && Has(@"\b(under|below|less than)\b.*\d\s*kb\b") && !sourceVideo && local) format = "webp";

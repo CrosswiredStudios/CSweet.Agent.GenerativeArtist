@@ -17,7 +17,7 @@
   },
   "id": "com.csweet.generative-artist",
   "name": "Kai Nakoa",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -146,6 +146,14 @@
               "imageTool": {
                 "enum": ["cutout","upscale2x","upscale4x","inpaint","outpaint","replace-background","reference",null]
               },
+              "firstLast": {"type":"boolean"},
+              "generateAudio": {"type":"boolean"},
+              "shots": { "type": ["array","null"], "minItems": 2, "maxItems": 6, "items":{"type":"string","maxLength":1600} },
+              "shotSeconds": { "type":"integer","minimum":2,"maximum":10 },
+              "captions": { "type":["array","null"], "minItems":1,"maxItems":100,
+                "items":{"type":"object","required":["start","end","text"],"properties":{
+                  "start":{"type":"number","minimum":0},"end":{"type":"number","maximum":120},"text":{"type":"string","maxLength":200}
+                }} },
               "variants": {
                 "type": "integer",
                 "minimum": 1,

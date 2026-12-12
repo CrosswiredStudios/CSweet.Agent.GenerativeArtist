@@ -50,7 +50,11 @@ public sealed partial class GenerativeArtistAgent
         Input references can include video for finish. Never promise unconfigured tools or visual inspection.
         Local stabilization and a crop following a moving subject in one existing video use finish,
         with technique stabilize or tracking respectively. Use tracking only for a moving crop.
-        For speech synthesis or edits needing unsupported analysis, explain the limitation.
+        Animate between two supplied endpoint images with first-last. For a new video with generated
+        music or environmental audio choose video with soundtrack, for spoken words choose narration.
+        Describe both the sound and the visuals in prompt. These are experimental synchronized video
+        soundtracks, never guarantee exact speech or promise a standalone audio file. For existing clips
+        with explicit timed caption text use finish. Never claim automatic transcription.
         For requests for multiple variants use a prompt that allows the requested variation.
         image/video create NEW media from text. edit modifies an image. animate turns an image into video.
         Use edit for a still revision such as "make it warmer", animate for "animate that".
@@ -178,6 +182,8 @@ public sealed partial class GenerativeArtistAgent
             var attached = retained.Attachments.Where(IsMedia).ToArray();
             if (attached.Length != retained.Attachments.Count || attached.Any(x => x.MediaAssetId is null))
                 return "Please attach an accessible image or video.";
+            if (delegation==null && StoryboardRequest(current))
+                return await StoryboardAsync(context,retained,earlier,ct);
             var names = ReferenceNames(current);
             if (names.Length != 0)
             {
@@ -191,6 +197,10 @@ public sealed partial class GenerativeArtistAgent
                 { text = m.Content[..Math.Min(600, m.Content.Length)], images = m.Attachments.Count(IsImage),
                   videos = m.Attachments.Count(IsVideo) }), attached.Length > 0, groups.Length > 0, ct);
             if (choice.Action is "reply" or "clarify") return choice.Reply!;
+            if (attached.Length>0 && choice.Action=="edit" && choice.Technique is "character" or "sketch" or "pose" or "depth" &&
+                !Regex.IsMatch(current,@"\b(strict|controlnet|exact pose|depth map)\b",RegexOptions.IgnoreCase))
+                choice=choice with { Technique="reference" };
+            if (choice.Technique=="first-last" && attached.Length==2) choice=choice with { Action="animate" };
             if (names.Length > 0 && choice.Action is "image" or "video")
                 choice = choice with { Action=choice.Action == "image" ? "edit" : "animate" };
             if (choice.Action == "review")
@@ -264,8 +274,10 @@ public sealed partial class GenerativeArtistAgent
             var resample = !exportPlan.Local && exportPlan.Exports.Any(e => e.Width > request.Width || e.Height > request.Height)
                 ? " I will resize the render to the requested dimensions." : "";
             var delay = exportPlan.DelayMinutes>0 ? $" Scheduled to start in {exportPlan.DelayMinutes} minutes." : "";
+            if (request.Technique=="first-last" && ids?.Length!=2) return "Select a first and a last frame.";
+            var direction = request.Technique=="reference" ? " I'll use visual references. Exact identity and pose can vary." : "";
             var motion = follow ? " I'll reframe using six sampled positions." : "";
-            return result.Succeeded ? $"I queued your {request.MediaKind}{sizing}.{delay}{resample}{motion} I'll post the result here when it is ready."
+            return result.Succeeded ? $"I queued your {request.MediaKind}{sizing}.{delay}{resample}{motion}{direction} I'll post the result here when it is ready."
                 : result.Error ?? "I couldn't queue this request.";
         }
     }
@@ -312,9 +324,22 @@ public sealed partial class GenerativeArtistAgent
         bool extend = choice.Technique == "extend";
         if (IsImageTool(choice.Technique) && sourceVideo)
             throw new ArgumentException("Choose one still image for this operation.");
-        var request = ExportPlanner.Build(extend ? "animate" : choice.Action, choice.Prompt!, text, project, item, sources, sourceVideo,
+        var timedCaption = choice.Action=="finish" && sourceVideo && Regex.IsMatch(text,@"(?i)\b(caption|subtitle)\s+\d");
+        var request = ExportPlanner.Build(extend ? "animate" : choice.Action, choice.Prompt!, timedCaption ? "Export as mp4" : text, project, item, sources, sourceVideo,
             stabilize:choice.Technique=="stabilize", preserveSourceSize: IsImageTool(choice.Technique) && sources?.Length > 0)
             with { Brief=text, Technique = choice.Action == "finish" || extend ? null : choice.Technique };
+        if (choice.Action=="finish" && sourceVideo)
+        {
+            var matches=Regex.Matches(text,@"(?i)\b(?:caption|subtitle)\s+(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:s|seconds?)?\s*[""\u201c]([^""\u201d]{1,200})[""\u201d]");
+            if (timedCaption && matches.Count==0) throw new ArgumentException("Use caption 0-2 followed by text in double quotes.");
+            if (matches.Count>0)
+            {
+                var cues=matches.Select(m=>new MediaCaption(double.Parse(m.Groups[1].Value,CultureInfo.InvariantCulture),
+                    double.Parse(m.Groups[2].Value,CultureInfo.InvariantCulture),m.Groups[3].Value)).ToArray();
+                var plan=request.Production!;
+                request=request with { Production=plan with { Captions=cues,Exports=plan.Exports.Select(e=>e with { Seconds=null,Start=0 }).ToArray() } };
+            }
+        }
         if (!extend) return request;
         if (!sourceVideo || sources?.Length != 1 || request.Production?.Variants != 1)
             throw new ArgumentException("Attach one video to extend.");

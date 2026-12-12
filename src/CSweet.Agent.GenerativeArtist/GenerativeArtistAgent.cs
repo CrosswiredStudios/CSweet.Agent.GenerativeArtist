@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "0.7.0";
+    public const string AgentVersion = "0.8.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -97,6 +97,30 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         if (input.Production is { } plan && (plan.Exports is not { Count: >= 1 and <= 4 } ||
             plan.Exports.Any(e=>e==null) || plan.Variants is < 1 or > 4 || plan.Exports.Count * plan.Variants > budget))
             return AgentWorkResult.Failure($"This installation allows at most {budget} outputs per request.");
+        if (input.Technique is "first-last" or "soundtrack" or "narration")
+        {
+            var videoPlan=input.Production ?? new MediaProduction([new()]);
+            input=input with { Production=videoPlan with {
+                FirstLast=videoPlan.FirstLast || input.Technique=="first-last",
+                GenerateAudio=videoPlan.GenerateAudio || input.Technique is "soundtrack" or "narration" }, Technique=null };
+        }
+        if (input.Production is { Captions: { } cues } captionPlan &&
+            (input.MediaKind!="video" || cues.Count is <1 or >100 ||
+             cues.Any(c=>c==null || string.IsNullOrWhiteSpace(c.Text) || c.Text.Length>200 ||
+                c.Start<0 || c.End<=c.Start || c.End>120) ||
+             cues.Zip(cues.Skip(1)).Any(pair=>pair.First.End>pair.Second.Start) ||
+             captionPlan.Exports.Any(e=>e.Frame!=null || cues[^1].End>e.Seconds || e.Format is not (null or "mp4" or "webm"))))
+            return AgentWorkResult.Failure("Use ordered non-overlapping captions inside the video.");
+        if (input.Production is { FirstLast:true } or { GenerateAudio:true })
+        {
+            var motionPlan=input.Production;
+            if (input.MediaKind!="video" || motionPlan.Local || motionPlan.Combine!="single" ||
+                motionPlan.FirstLast && (motionPlan.Shots!=null || input.SourceAssetIds?.Count!=2 || input.SourceAssetIds.Distinct().Count()!=2) ||
+                !motionPlan.FirstLast && input.SourceAssetIds?.Count>1 ||
+                motionPlan.Exports.Any(e=>e.Frame!=null || e.Mute && motionPlan.GenerateAudio || e.Format is not (null or "mp4" or "webm")))
+                return AgentWorkResult.Failure("Select two different endpoint images for a transition or request a video soundtrack.");
+            input=input with { Production=motionPlan with { LocalOnly=true } };
+        }
         var imageTool = input.Production?.ImageTool;
         if (IsImageTool(input.Technique))
         {
@@ -125,6 +149,17 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                 return AgentWorkResult.Failure("Choose PNG or WebP without a color key for AI image tools.");
             input = input with { Production = production with { ImageTool = imageTool, LocalOnly = true } };
         }
+        if (input.Production?.Shots is { } scenes)
+        {
+            var sequence=input.Production;
+            if (scenes.Count is <2 or >6 || scenes.Any(s=>string.IsNullOrWhiteSpace(s) || s.Length>1600) ||
+                sequence.ShotSeconds is <2 or >10 || sequence.Local || sequence.ImageTool!=null || sequence.Combine!="single" ||
+                input.MediaKind!="video" || input.SourceAssetIds?.Count>0 || sequence.Variants!=1 ||
+                sequence.Exports.Any(e=>e.Seconds!=sequence.ShotSeconds*scenes.Count || e.Frame!=null || e.Start!=0 ||
+                    e.Speed!=1 || e.Reverse || e.Loop || e.Format is not (null or "mp4" or "webm")))
+                return AgentWorkResult.Failure("Use two to six text shots with equal timing and a matching final export.");
+            input=input with { Production=sequence with { LocalOnly=true },DurationSeconds=sequence.ShotSeconds };
+        }
         bool localOnly = Settings.GetBoolean("localMediaOnly") || input.Production?.LocalOnly == true ||
             input.Production?.Variants > 1;
         var operationTypeKey = OperationTypeKeyFor(input.MediaKind, isEdit: input.SourceAssetIds is { Count: > 0 });
@@ -137,14 +172,18 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             x.ConfigurationSchemas.TryGetProperty("media.production.v1",out var support) &&
             support.ValueKind == JsonValueKind.Object &&
             (imageTool == null || support.TryGetProperty("imageTools", out var tools) && tools.ValueKind == JsonValueKind.True) &&
+            (input.Production?.Captions==null || support.TryGetProperty("timedCaptions",out var captions) && captions.ValueKind==JsonValueKind.True) &&
             (!motion || support.TryGetProperty("videoMotion",out var enabled) && enabled.ValueKind == JsonValueKind.True) &&
             (input.Production?.Local == true || !localOnly ||
                 support.TryGetProperty("localProvider",out var local) && local.ValueKind == JsonValueKind.True));
-        if (imageTool is "inpaint" or "outpaint" or "replace-background" or "reference")
+        var feature = input.Production is { FirstLast:true } or { GenerateAudio:true } ? "motionOperations" :
+            input.Production?.Shots!=null ? "sequenceOperations" :
+            imageTool is "inpaint" or "outpaint" or "replace-background" or "reference" ? "referenceOperations" : null;
+        if (feature!=null)
             candidates = candidates.Select(p =>
             {
                 var schema = p.ConfigurationSchemas.GetProperty("media.production.v1");
-                var eligible = schema.TryGetProperty("referenceOperations",out var ids) && ids.ValueKind == JsonValueKind.Array
+                var eligible = schema.TryGetProperty(feature,out var ids) && ids.ValueKind == JsonValueKind.Array
                     ? ids.EnumerateArray().Where(x=>x.ValueKind == JsonValueKind.String && x.TryGetGuid(out _)).Select(x=>x.GetGuid()).ToHashSet() : [];
                 return p with { Operations=p.Operations.Where(o=>eligible.Contains(o.Id)).ToArray() };
             }).Where(p=>p.Operations.Any(o=>o.OperationTypeKey==operationTypeKey));
@@ -158,6 +197,10 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         var provider = SelectProvider(candidates, operationTypeKey);
         if (provider is null && imageTool != null)
             return AgentWorkResult.Failure("Enable a local " + Describe(operationTypeKey) + " operation with AI image tools in Headquarters.");
+        if (provider is null && feature=="motionOperations")
+            return AgentWorkResult.Failure("Enable a local video workflow supporting endpoint images or synchronized audio.");
+        if (provider is null && input.Production?.Shots!=null)
+            return AgentWorkResult.Failure("Enable a local text-to-video workflow with prompt, seed and duration inputs.");
         if (provider is null && motion)
             return AgentWorkResult.Failure("Update Headquarters and enable a video editing operation with local motion support.");
         if (provider is null)
@@ -185,6 +228,12 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             var guidance = string.Join(" ",new[] { brand, input.Production?.Style }.Where(s => !string.IsNullOrWhiteSpace(s)));
             if (guidance.Length > 1000) return AgentWorkResult.Failure("Shorten the brand kit to 1000 characters.");
             var limit = 1980 - guidance.Length;
+            if (input.Production?.Shots is { } parts)
+            {
+                if (parts.Any(s=>s.Length+guidance.Length+20>1600))
+                    return AgentWorkResult.Failure("Shorten the shot descriptions or brand guidance.");
+                input=input with { Production=input.Production with { Shots=parts.Select(s=>s+" Visual direction: "+guidance).ToArray() } };
+            }
             draft = PromptWriter.Normalize(new(draft.Prompt[..Math.Min(limit,draft.Prompt.Length)] + " Visual direction: " + guidance, draft.NegativePrompt));
         }
         var mediaInput = JsonSerializer.SerializeToElement(new

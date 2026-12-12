@@ -5,7 +5,7 @@ Creates AI-generated images and video from a brief using the company's connected
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `0.7.0` |
+| Agent version | `0.8.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
 | Specializations | `generative-media`, `image-generation`, `video-generation` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `work.execution.run` |
@@ -58,9 +58,17 @@ Message Kai directly to create a still or clip, revise a single attached image, 
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
 
-## Media production in 0.7.0
+## Media production in 0.8.0
 
 Install Headquarters with the media.production.v1 catalog entry and FFmpeg and FFprobe on the worker PATH. Configure an editing operation even for a local edit. Headquarters checks access through that operation and skips the provider call for a mechanical transform. The reasoning model still handles conversation. Use a vision-capable model for review and smart cropping.
+
+### Storyboard and video direction
+
+Ask "Storyboard a 6-second film in two shots about a yellow paper plane." Kai drafts a shot list without generating media. The original requester can approve the latest proposal in the same chat by sending its displayed approval phrase. The code checks authorship, contents and requester against retained messages. Editing a proposal requires a fresh request. Choose two to six shots at two to ten seconds each. With no duration Kai plans five seconds per shot. A connected seeded text-to-video operation must support variable duration. The continuous export uses straight cuts. Describe recurring subjects in every shot for continuity.
+
+For structured video calls supply a production object with shots (two to six visual prompts), shotSeconds and exports with matching total seconds. Direct structured generation uses the caller's existing media authority. The interactive approval flow applies to chat storyboards.
+
+For an existing clip try Add caption 0-2 "The shore" and caption 2-4 "Morning". Use seconds and double quotes. Make timing edits separately. For a new clip specify firstLast with two ordered stills or generateAudio to decode a synchronized soundtrack on a compatible local workflow. Speech content can vary. Neither automatic transcription nor exact voice synthesis is assumed.
 
 ### Directed editing
 

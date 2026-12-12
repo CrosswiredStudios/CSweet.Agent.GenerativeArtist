@@ -218,6 +218,71 @@ public class MediaJourneyTests
         Assert.Equal(operation,req.Configuration.GetProperty("operationConfigurationId").GetGuid());
     }
 
+    [Theory]
+    [InlineData("approved")]
+    [InlineData("different-requester")]
+    [InlineData("different-author")]
+    [InlineData("modified")]
+    public async Task Storyboard_waits_for_approval_before_one_sequence(string mode)
+    {
+        var actor=Guid.NewGuid();
+        var human=Guid.NewGuid();
+        var input=Setup("Storyboard a 6-second video in two shots about a yellow paper plane in a library.");
+        var original=new CommunicationMessage(message,1,chat,human,"Owner","Human",input.Message,DateTimeOffset.UtcNow);
+        List<CommunicationMessage> history=[original];
+        platform.RegisterCapability<JsonElement,CommunicationMessages>(CommunicationCapabilities.ChatRead,(_,_) =>
+            Task.FromResult(new CommunicationMessages(history)));
+        AgentTestHost NewHost()=>new(new GenerativeArtistAgent {
+            TestModel=()=> Environment.GetEnvironmentVariable("KAI_LIVE")=="1" && mode=="approved" ?
+                TestModelEndpoint.FromEnvironment("CSWEET_TEST_MODEL")!.CreateChatClient() :
+                new Script("reply",fixture:"""{"shots":["Paper plane enters the library.","Paper plane lands."]}""")
+        },platform,new AgentIdentity(actor.ToString(),"Kai",null,null,null,[],null,null,null),businessId:org.ToString());
+        var first=await NewHost().DeliverEventAsync(CommunicationEvents.MessageReceived,input);
+        Assert.True(first.Succeeded,first.Error);
+        Assert.Empty(requests);
+        var board=platform.Progress.Last().Deserialize<AgentTurnStreamEvent>(Web)!.Delta;
+        Assert.StartsWith("AI-generated storyboard",board);
+        var approval="Approve storyboard "+board.Split(' ').Last();
+        history.Add(original with { Id=Guid.NewGuid(),Sequence=2,SenderOrganizationUserId=mode=="different-author"?Guid.NewGuid():actor,
+            Content=mode=="modified"?board.Replace("1. ","1. Extra content "):board });
+        var approve=original with { Id=Guid.NewGuid(),Sequence=3,SenderOrganizationUserId=mode=="different-requester"?Guid.NewGuid():human,Content=approval };
+        history.Add(approve);
+        var decision=input with { Message=approval,MessageId=approve.Id,TurnId=Guid.NewGuid() };
+        var delivery=Guid.NewGuid();
+        var second=await NewHost().DeliverEventAsync(CommunicationEvents.MessageReceived,decision,delivery);
+        Assert.True(second.Succeeded,second.Error);
+        await NewHost().DeliverEventAsync(CommunicationEvents.MessageReceived,decision,delivery);
+        if(mode!="approved"){Assert.Empty(requests);return;}
+        var req=Assert.Single(requests);
+        var plan=req.Input.GetProperty("production").Deserialize<MediaProduction>(Web)!;
+        Assert.Equal(2,plan.Shots!.Count);
+        Assert.Equal(3,plan.ShotSeconds);
+        Assert.Equal(6,plan.Exports.Single().Seconds);
+        Assert.True(plan.LocalOnly);
+        Assert.Equal(approve.Id,req.Origin!.MessageId);
+        Assert.All(plan.Shots,shot=>Assert.Contains(shot,board));
+    }
+
+    [Theory]
+    [InlineData("animate","first-last","Animate between the first image as the first frame and the second image as the last frame.",false)]
+    [InlineData("video","soundtrack","Create a video of gentle surf with a generated soundtrack of waves and gulls.",false)]
+    [InlineData("finish","captions","Add caption 0-2 \u0022The shore\u0022 and caption 2-4 \u0022Morning\u0022 to this video.",true)]
+    public async Task Video_direction_queues_verified_timing_and_inputs(string action,string technique,string brief,bool clip)
+    {
+        var input=Setup(brief,attached:clip,video:clip,extra:technique=="first-last"?"end.png":null);
+        var host=Environment.GetEnvironmentVariable("KAI_LIVE")=="1"?Host(action,true):
+            new AgentTestHost(new GenerativeArtistAgent{TestModel=()=>new Script(action,technique)},platform,businessId:org.ToString());
+        var result=await host.DeliverEventAsync(CommunicationEvents.MessageReceived,input);
+        Assert.True(result.Succeeded,result.Error);
+        var req=Assert.Single(requests);
+        var plan=req.Input.GetProperty("production").Deserialize<MediaProduction>(Web)!;
+        Assert.Equal(clip,plan.Local);
+        Assert.Equal(technique=="first-last",plan.FirstLast);
+        Assert.Equal(technique=="soundtrack",plan.GenerateAudio);
+        if (clip) Assert.Equal("Morning",plan.Captions![1].Text);
+        if (plan.FirstLast) Assert.Equal(asset,req.Input.GetProperty("sourceAssetIds")[1].GetGuid());
+    }
+
     private CommunicationAttachment Image(Guid id) => new(Guid.NewGuid(), id, "source.png", "image/png", 12, "hash")
         { MediaAssetId = reference };
     private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true, bool imageTools = false, string? extra = null)
@@ -233,8 +298,8 @@ public class MediaJourneyTests
         {
             var kind = q.OperationTypeKeys!.Single();
             return Task.FromResult(new MediaProviderSummary[] {
-                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true),
-                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true)
+                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, timedCaptions=true, motionOperations=new[]{operation}, sequenceOperations=new[]{operation}, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true),
+                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, timedCaptions=true, motionOperations=new[]{operation}, sequenceOperations=new[]{operation}, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true)
                 { Operations = [new(operation, "local", kind, true)] } });
         });
         platform.RegisterCapability<ReadMediaJobRequest, MediaJob[]>(PlatformCapabilities.MediaJobRead, (q, _) =>
