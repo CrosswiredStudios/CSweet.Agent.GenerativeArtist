@@ -172,6 +172,30 @@ public class MediaJourneyTests
         Assert.NotEmpty(platform.Progress);
     }
 
+    [Theory]
+    [InlineData("approved")]
+    [InlineData("different-chat")]
+    [InlineData("ambiguous")]
+    [InlineData("changed")]
+    public async Task Named_reference_rechecks_approval_and_retained_attachment(string mode)
+    {
+        var input=Setup("Draw a harbor scene using reference \"Elena\".",prior:true);
+        var key=Guid.NewGuid();
+        var row=new { origin=new { conversationId=mode=="different-chat"?Guid.NewGuid():chat },status="Succeeded",
+            assets=new[]{new { id=reference, approvedName="Elena",sha256=mode=="changed"?"other":"hash" }} };
+        platform.RegisterCapability<ReadMediaJobRequest,JsonElement>(PlatformCapabilities.MediaJobRead,(q,_) =>
+            Task.FromResult(q.IdempotencyKey==null ? JsonSerializer.SerializeToElement(mode=="ambiguous"?new[]{row,row}:new[]{row}) :
+                JsonSerializer.SerializeToElement(job==null?Array.Empty<MediaJob>():new[]{job},Web)));
+        var result=await Host("image",Environment.GetEnvironmentVariable("KAI_LIVE")=="1").DeliverEventAsync(CommunicationEvents.MessageReceived,input,key);
+        Assert.True(result.Succeeded,result.Error);
+        if(mode!="approved") { Assert.Empty(requests); return; }
+        await Host("edit").DeliverEventAsync(CommunicationEvents.MessageReceived,input,key);
+        var accepted=Assert.Single(requests);
+        Assert.Equal(MediaOperationTypeKeys.ImageEditV1,accepted.OperationTypeKey);
+        Assert.Equal(reference,accepted.Input.GetProperty("approvedReferenceIds")[0].GetGuid());
+        Assert.Equal(reference,accepted.Input.GetProperty("sourceAssetIds")[0].GetGuid());
+    }
+
     private CommunicationAttachment Image(Guid id) => new(Guid.NewGuid(), id, "source.png", "image/png", 12, "hash")
         { MediaAssetId = reference };
     private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true, bool imageTools = false)

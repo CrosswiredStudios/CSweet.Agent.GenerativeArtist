@@ -172,12 +172,21 @@ public sealed partial class GenerativeArtistAgent
             var attached = retained.Attachments.Where(IsMedia).ToArray();
             if (attached.Length != retained.Attachments.Count || attached.Any(x => x.MediaAssetId is null))
                 return "Please attach an accessible image or video.";
+            var names = ReferenceNames(current);
+            if (names.Length != 0)
+            {
+                if (attached.Length != 0) return "Choose either named references or attachments in this message.";
+                var records = await context.Platform.ReadMediaJobsAsync(new(),ct);
+                attached = ResolveNamedImages(names, records, chat, messages.Where(m=>m.ChatId == chat && m.Sequence < sequence));
+            }
             var groups = earlier.Where(m => m.Attachments.Any(IsMedia))
                 .Select(m => m.Attachments.Where(IsMedia).ToArray()).ToArray();
             var choice = await InterpretAsync(context, current, earlier.AsEnumerable().Reverse().Select(m => new
                 { text = m.Content[..Math.Min(600, m.Content.Length)], images = m.Attachments.Count(IsImage),
                   videos = m.Attachments.Count(IsVideo) }), attached.Length > 0, groups.Length > 0, ct);
             if (choice.Action is "reply" or "clarify") return choice.Reply!;
+            if (names.Length > 0 && choice.Action is "image" or "video")
+                choice = choice with { Action=choice.Action == "image" ? "edit" : "animate" };
             if (choice.Action == "review")
             {
                 var references = attached.Length > 0 ? attached : groups.FirstOrDefault() ?? [];
@@ -227,7 +236,8 @@ public sealed partial class GenerativeArtistAgent
             var result = await CreateAsync(work, request, context, ct, new(chat, input.MessageId, delegation?.Id),
                 key, new(choice.Prompt!, choice.NegativePrompt), follow,
                 follow && primary != null ? new AgentMediaReferenceContent(primary.Id,primary.MessageId,chat,
-                    "attachment",primary.ContentType,primary.SizeBytes,primary.Sha256) : null);
+                    "attachment",primary.ContentType,primary.SizeBytes,primary.Sha256) : null,
+                    names.Length > 0 ? ids : null);
             var exportPlan = CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),project,current,request.Production).Production!;
             var sizes = string.Join(", ", exportPlan.Exports.Where(e => e.Width.HasValue).Select(e => $"{e.Width} x {e.Height}"));
             var sizing = sizes.Length > 0 ? $" ({sizes})" : "";
@@ -240,6 +250,37 @@ public sealed partial class GenerativeArtistAgent
             return result.Succeeded ? $"I queued your {request.MediaKind}{sizing}.{delay}{resample}{motion} I'll post the result here when it is ready."
                 : result.Error ?? "I couldn't queue this request.";
         }
+    }
+
+    private static string[] ReferenceNames(string brief)
+    {
+        var matches = Regex.Matches(brief, @"(?i)\b(?:reference|character|style|pose|composition|subject|lighting)\s*[:=]?\s*[""\u201c]([^""\u201d\r\n]{1,128})[""\u201d]");
+        var names = matches.Select(x=>x.Groups[1].Value.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (names.Length > 4 || names.Any(string.IsNullOrWhiteSpace))
+            throw new ArgumentException("Choose one to four named references.");
+        return names;
+    }
+
+    private static CommunicationAttachment[] ResolveNamedImages(string[] names, JsonElement records,
+        Guid chat, IEnumerable<CommunicationMessage> history)
+    {
+        var visible = history.SelectMany(m=>m.Attachments).Where(IsImage).ToArray();
+        var candidates = records.EnumerateArray().Where(row =>
+            row.TryGetProperty("origin",out var origin) && origin.ValueKind == JsonValueKind.Object &&
+            origin.TryGetProperty("conversationId",out var scope) && scope.ValueKind == JsonValueKind.String &&
+            scope.TryGetGuid(out var id) && id == chat && row.GetProperty("status").GetString() == "Succeeded")
+            .SelectMany(row=>row.GetProperty("assets").EnumerateArray())
+            .Where(asset=>asset.TryGetProperty("approvedName",out _)).ToArray();
+        return names.Select(name =>
+        {
+            var matches = candidates.Where(x=>string.Equals(x.GetProperty("approvedName").GetString(),
+                name,StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (matches.Length != 1) throw new ArgumentException("Choose a unique approved name in this chat or attach the reference directly.");
+            var id = matches[0].GetProperty("id").GetGuid();
+            var digest = matches[0].GetProperty("sha256").GetString();
+            return visible.FirstOrDefault(x=>x.MediaAssetId == id && x.Sha256 == digest)
+                ?? throw new ArgumentException("I can't verify that reference in this conversation. Please attach it again.");
+        }).ToArray();
     }
 
     private static bool IsImage(CommunicationAttachment a) => a.ContentType is "image/png" or "image/jpeg" or "image/webp";

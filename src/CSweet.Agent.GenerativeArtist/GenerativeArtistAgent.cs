@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "0.5.0";
+    public const string AgentVersion = "0.6.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -67,7 +67,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     private async Task<AgentWorkResult> CreateAsync(
         AgentCapabilityRequest work, CreateArtRequest? input, AgentRuntimeContext context, CancellationToken cancellationToken,
         MediaJobOrigin? origin = null, string? key = null, PromptDraft? prompt = null,
-        bool follow = false, AgentMediaReferenceContent? video = null)
+        bool follow = false, AgentMediaReferenceContent? video = null, Guid[]? approved = null)
     {
         if (input is null || input.WorkstreamId == Guid.Empty && origin?.ConversationId is null) return AgentWorkResult.Failure("workstreamId is required.");
         if (string.IsNullOrWhiteSpace(input.Brief)) return AgentWorkResult.Failure("brief is required.");
@@ -179,6 +179,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             negativePrompt = draft.NegativePrompt,
             seed = input.Seed,
             production = input.Production,
+            approvedReferenceIds = approved,
             width = input.Width,
             height = input.Height,
             aspectRatio = input.AspectRatio,
