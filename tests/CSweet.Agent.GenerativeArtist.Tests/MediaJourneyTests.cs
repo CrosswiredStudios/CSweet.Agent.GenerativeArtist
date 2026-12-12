@@ -620,15 +620,39 @@ public class MediaJourneyTests
     }
 
     [Theory]
-    [InlineData("Failed")]
-    [InlineData("Canceled")]
-    public async Task Recovery_reports_terminal_failure_without_files(string status)
+    [InlineData("image","Create a campaign image of a lighthouse. profile:marketing preset:social-pack","central square",1080,1080,3)]
+    [InlineData("image","Draw an original apple icon. profile:game preset:icon-pack","silhouette",1024,1024,3)]
+    [InlineData("image","Create a bright harbor illustration. profile:youtube preset:thumbnail","headline",1280,720,1)]
+    [InlineData("image","Generate a photo of a modern living room. profile:real-estate preset:listing","proportions",1600,1200,1)]
+    public async Task Creative_pack_applies_direction_and_sizes_once(string action,string brief,string cue,int w,int h,int count)
+    {
+        var input=Setup(brief);
+        var key=Guid.NewGuid();
+        await Host(action,Environment.GetEnvironmentVariable("KAI_LIVE")=="1").DeliverEventAsync(CommunicationEvents.MessageReceived,input,key);
+        await Host(action).DeliverEventAsync(CommunicationEvents.MessageReceived,input,key);
+        var request=Assert.Single(requests);
+        Assert.Contains(cue,request.Input.GetProperty("prompt").GetString());
+        var plan=request.Input.GetProperty("production").Deserialize<MediaProduction>(Web)!;
+        Assert.Equal(count,plan.Exports.Count);
+        Assert.Equal(w,plan.Exports[0].Width);
+        Assert.Equal(h,plan.Exports[0].Height);
+        Assert.Equal(1,plan.Variants);
+    }
+
+    [Theory]
+    [InlineData("Failed",null,"failed")]
+    [InlineData("Canceled",null,"canceled")]
+    [InlineData("Failed","gpu_memory","GPU memory")]
+    [InlineData("Failed","gpu_busy","queue is busy")]
+    public async Task Recovery_reports_terminal_failure_without_files(string status,string? code,string message)
     {
         await Host("image").DeliverEventAsync(CommunicationEvents.MessageReceived, Setup("Draw a house"));
         Finish(status);
+        job=job! with { ErrorCode=code };
         platform.RegisterCapability<JsonElement, PersonalTodoClaim>(PersonalTodoCapabilities.Claim,
             (_, _) => Task.FromResult(new PersonalTodoClaim(null)));
         await Host("image").DeliverEventAsync(AgentAttentionEvents.ReviewDue, new { });
+        Assert.Contains(message,Assert.Single(sends).Value.GetProperty("content").GetString());
         Assert.Equal(0, Assert.Single(sends).Value.GetProperty("attachmentMediaAssetIds").GetArrayLength());
     }
 

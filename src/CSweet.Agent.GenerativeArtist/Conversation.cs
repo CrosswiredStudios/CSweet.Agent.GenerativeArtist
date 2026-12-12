@@ -408,6 +408,8 @@ public sealed partial class GenerativeArtistAgent
             "provider_invalid_output" or "provider_unsupported_output" =>
                 "The workflow returned unusable media. Check its output node and file format.",
             "media_export_failed" => job.ErrorMessage ?? "Check the crop, file format and duration.",
+            "gpu_busy" => "The local render queue is busy. Wait for it to clear and send the request again.",
+            "gpu_memory" => "There is not enough free GPU memory. Release unused models or choose a smaller workflow.",
             "workflow_changed" => "The selected workflow changed or was disabled. Check the settings and submit again.",
             "invalid_workflow" => "Choose a compatible editing workflow with a supported output node.",
             "provider_timeout" => "Generation timed out. Check the workflow timeout or use a smaller output.",

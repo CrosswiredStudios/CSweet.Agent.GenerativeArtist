@@ -3,6 +3,22 @@ namespace CSweet.Agent.GenerativeArtist.Tests;
 public class CreativeProfileTests
 {
     [Fact]
+    public void Character_guidance_uses_specific_owner_entries_and_validates_colors()
+    {
+        const string kits="""
+        {"character:pip":{"guidance":"Pip wears a red hat","palette":["FF0000"],"exclusions":["stripes"]},
+         "character:fern":{"guidance":"Fern has green scales"},"campaign:bad":{"palette":["junk"]}}
+        """;
+        var result=CreativeProfiles.Apply(kits,Guid.Empty,"profile:game character:pip",null);
+        Assert.Contains("Pip wears a red hat",result.Guidance);
+        Assert.Contains("#FF0000",result.Guidance);
+        Assert.Contains("Avoid stripes",result.Guidance);
+        Assert.DoesNotContain("Fern",result.Guidance);
+        Assert.Throws<ArgumentException>(()=>CreativeProfiles.Apply(kits,Guid.Empty,"character:unknown",null));
+        Assert.Throws<ArgumentException>(()=>CreativeProfiles.Apply(kits,Guid.Empty,"campaign:bad",null));
+    }
+
+    [Fact]
     public void Owner_kits_apply_in_scope_and_supply_a_verifiable_export_set()
     {
         var project=Guid.NewGuid();

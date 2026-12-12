@@ -5,7 +5,7 @@ Creates AI-generated images and video from a brief using the company's connected
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `0.8.0` |
+| Agent version | `0.9.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
 | Specializations | `generative-media`, `image-generation`, `video-generation` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `work.execution.run` |
@@ -58,9 +58,22 @@ Message Kai directly to create a still or clip, revise a single attached image, 
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
 
-## Media production in 0.8.0
+## Media production in 0.9.0
 
 Install Headquarters with the media.production.v1 catalog entry and FFmpeg and FFprobe on the worker PATH. Configure an editing operation even for a local edit. Headquarters checks access through that operation and skips the provider call for a mechanical transform. The reasoning model still handles conversation. Use a vision-capable model for review and smart cropping.
+
+### Creative profiles and delivery packs
+
+Choose a direction with a profile keyword. Include the preset when you also want the listed export sizes. The pack uses a single render per variation. A preset and explicit dimensions must agree.
+
+| Example | Exports |
+| --- | --- |
+| Draw a lighthouse. profile:marketing preset:social-pack | 1080x1080, 1080x1350, 1080x1920 |
+| Draw an apple icon. profile:game preset:icon-pack | 1024, 512 and 256 pixel squares |
+| Create a video cover image. profile:youtube preset:thumbnail | 1280x720 |
+| Stage this room. profile:real-estate preset:listing | 1600x1200 with padding |
+
+The owner can add guidance under profile:game or any other built-in profile in creativeProfiles, including presets that override the defaults. For a recurring original character, a kit like `{"character:pip":{"guidance":"Pip wears a red hat","palette":["FF0000"],"exclusions":["stripes"]}}` supplies guidance for character:pip. Use up to eight hex colors and twelve brief exclusions per kit. These cues influence the prompt. Check the final colors, subject consistency and any virtual staging before publication. Only include descriptions appropriate for the whole installation. Named image references still require approval and chat access.
 
 ### Storyboard and video direction
 
