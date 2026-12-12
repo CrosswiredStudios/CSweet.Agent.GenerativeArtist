@@ -17,7 +17,7 @@
   },
   "id": "com.csweet.generative-artist",
   "name": "Kai Nakoa",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -143,6 +143,9 @@
               "local": {
                 "type": "boolean"
               },
+              "imageTool": {
+                "enum": ["cutout","upscale2x","upscale4x","inpaint","outpaint","replace-background","reference",null]
+              },
               "variants": {
                 "type": "integer",
                 "minimum": 1,
@@ -190,7 +193,7 @@
               "string",
               "null"
             ],
-            "description": "Specialized technique requiring an enabled, tagged workflow."
+            "description": "Technique for a supported local editing operation or an enabled tagged workflow."
           }
         },
         "required": [

@@ -196,13 +196,36 @@ public class MediaJourneyTests
         Assert.Equal(reference,accepted.Input.GetProperty("sourceAssetIds")[0].GetGuid());
     }
 
+    [Theory]
+    [InlineData("inpaint","Inpaint the white area of the attached mask. Paint gold stars on the teapot.","edit-mask.png")]
+    [InlineData("replace-background","Replace the background with a blue garden.",null)]
+    [InlineData("outpaint","Outpaint both sides to extend the scene.",null)]
+    [InlineData("reference","Combine these two images. Use image one for the subject, image two for the background.","scene.png")]
+    public async Task Directed_edit_uses_supported_operation_once(string tool,string brief,string? extra)
+    {
+        var input=Setup(brief,attached:true,imageTools:true,extra:extra);
+        var id=Guid.NewGuid();
+        var host=Environment.GetEnvironmentVariable("KAI_LIVE")=="1"? Host("edit",true) :
+            new AgentTestHost(new GenerativeArtistAgent { TestModel=()=>new Script("edit",tool) },platform,businessId:org.ToString());
+        var result=await host.DeliverEventAsync(CommunicationEvents.MessageReceived,input,id);
+        Assert.True(result.Succeeded,result.Error);
+        await Host("edit").DeliverEventAsync(CommunicationEvents.MessageReceived,input,id);
+        var req=Assert.Single(requests);
+        Assert.Equal(tool,req.Input.GetProperty("production").GetProperty("imageTool").GetString());
+        Assert.Equal(reference,req.Input.GetProperty("sourceAssetIds")[0].GetGuid());
+        Assert.Equal(tool=="reference"?2:1,req.Input.GetProperty("sourceAssetIds").GetArrayLength());
+        if(tool=="inpaint") Assert.Equal(asset,req.Input.GetProperty("maskAssetId").GetGuid());
+        Assert.Equal(operation,req.Configuration.GetProperty("operationConfigurationId").GetGuid());
+    }
+
     private CommunicationAttachment Image(Guid id) => new(Guid.NewGuid(), id, "source.png", "image/png", 12, "hash")
         { MediaAssetId = reference };
-    private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true, bool imageTools = false)
+    private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true, bool imageTools = false, string? extra = null)
     {
         var last = Guid.NewGuid();
         var current = new CommunicationMessage(message, 2, chat, Guid.NewGuid(), "Owner", "Human", text, DateTimeOffset.UtcNow)
             { Attachments = attached ? [video ? Image(message) with { ContentType = "video/mp4", FileName = "source.mp4" } : Image(message)] : [] };
+        if (extra!=null) current=current with { Attachments=[Image(message),Image(message) with { MediaAssetId=asset,FileName=extra }] };
         var previous = current with { Id = last, Sequence = 1, Content = "A lighthouse by the ocean", Attachments = [Image(last)] };
         platform.RegisterCapability<JsonElement, CommunicationMessages>(CommunicationCapabilities.ChatRead, (_, _) =>
             Task.FromResult(new CommunicationMessages(prior ? [previous, current] : [current])));
@@ -210,8 +233,8 @@ public class MediaJourneyTests
         {
             var kind = q.OperationTypeKeys!.Single();
             return Task.FromResult(new MediaProviderSummary[] {
-                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools } }), true),
-                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools } }), true)
+                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true),
+                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true)
                 { Operations = [new(operation, "local", kind, true)] } });
         });
         platform.RegisterCapability<ReadMediaJobRequest, MediaJob[]>(PlatformCapabilities.MediaJobRead, (q, _) =>

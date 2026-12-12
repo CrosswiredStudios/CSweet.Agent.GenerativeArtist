@@ -36,6 +36,10 @@ public sealed partial class GenerativeArtistAgent
         transparent background use image with transparent and describe an isolated subject against
         a plain contrasting backdrop without shadows, checkerboards or scenery. Ordinary resizing
         without AI uses finish. Do not silently combine multiple image tools in a single edit.
+        Use edit with inpaint when a mask is supplied. Describe the intended result in the selected area.
+        Use edit with outpaint for extending the left and right edges, and replace-background for a new setting.
+        Use edit with reference for combining images. Explain each picture's role in order in the visual prompt.
+        For character, sketch, pose and depth guidance, describe what must come from each input.
         Use animate for workflows with video output and source files, including video-to-video edits.
         A regular image edit, animation, export, thumbnail or request for variations needs no technique.
         action is image, video, edit, animate, finish, review, clarify, or reply.
@@ -84,6 +88,8 @@ public sealed partial class GenerativeArtistAgent
                 if (x.Action is not ("image" or "video" or "edit" or "animate" or "finish"))
                     throw new AgentModelJsonException("Choose a supported action and provide a short reply for clarification.");
                 if (x.Technique is "stabilize" or "tracking") x = x with { Action="finish" };
+                if (x.Technique is "inpaint" or "outpaint" or "replace-background")
+                    x=x with { Action="edit" };
                 if (x.Technique is "upscale" or "remove-background" || x.Technique == "transparent" && x.Action is "finish" or "edit")
                     x = x with { Action="edit", Technique=x.Technique == "transparent" ? "remove-background" : x.Technique };
                 var draft = PromptWriter.Normalize(new(x.Prompt ?? "", x.NegativePrompt));
@@ -215,6 +221,18 @@ public sealed partial class GenerativeArtistAgent
                     !Regex.IsMatch(current,@"\b(all|both|combine|join|grid|crossfade|collage)\b",RegexOptions.IgnoreCase))
                     return "Which numbered option should I use?";
                 if (source.Length == 0 || source.Any(x => x.MediaAssetId is null)) return "Please attach the file you want me to use.";
+                if (source.Any(x=>x.FileName=="edit-mask.png"))
+                {
+                    if (source.Length!=2 || source.Count(x=>x.FileName=="edit-mask.png")!=1 || !source.All(IsImage) ||
+                        !current.StartsWith("Inpaint ",StringComparison.OrdinalIgnoreCase))
+                        return "Use one image and one painted mask with an inpaint instruction.";
+                    source = source.OrderBy(x=>x.FileName=="edit-mask.png").ToArray();
+                    choice=choice with { Action="edit",Technique="inpaint" };
+                }
+                if (choice.Technique=="inpaint" && (source.Length!=2 || !source.All(IsImage) || source[1].ContentType!="image/png"))
+                    return "Choose the image and paint a PNG mask in the media library.";
+                if (choice.Action=="edit" && source.Length>1 && choice.Technique==null)
+                    choice=choice with { Technique="reference" };
                 primary = source[0];
                 videoInput = IsVideo(primary);
                 if (choice.Action != "finish" && choice.Technique == null && source.Any(x => !IsImage(x))) return "Please provide still images for this workflow.";
@@ -295,7 +313,7 @@ public sealed partial class GenerativeArtistAgent
         if (IsImageTool(choice.Technique) && sourceVideo)
             throw new ArgumentException("Choose one still image for this operation.");
         var request = ExportPlanner.Build(extend ? "animate" : choice.Action, choice.Prompt!, text, project, item, sources, sourceVideo,
-            stabilize:choice.Technique=="stabilize", preserveSourceSize: IsImageTool(choice.Technique) && sources?.Length == 1)
+            stabilize:choice.Technique=="stabilize", preserveSourceSize: IsImageTool(choice.Technique) && sources?.Length > 0)
             with { Brief=text, Technique = choice.Action == "finish" || extend ? null : choice.Technique };
         if (!extend) return request;
         if (!sourceVideo || sources?.Length != 1 || request.Production?.Variants != 1)
@@ -365,6 +383,8 @@ public sealed partial class GenerativeArtistAgent
             "provider_invalid_output" or "provider_unsupported_output" =>
                 "The workflow returned unusable media. Check its output node and file format.",
             "media_export_failed" => job.ErrorMessage ?? "Check the crop, file format and duration.",
+            "workflow_changed" => "The selected workflow changed or was disabled. Check the settings and submit again.",
+            "invalid_workflow" => "Choose a compatible editing workflow with a supported output node.",
             "provider_timeout" => "Generation timed out. Check the workflow timeout or use a smaller output.",
             "provider_submission_lost" => "The provider may have accepted this job. Check its queue before retrying.",
             "provider_unreachable" => "The generation service is unreachable. Check the connected provider.",

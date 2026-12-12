@@ -73,6 +73,8 @@ internal static class ExportPlanner
             throw new ArgumentException("What pixel dimensions or aspect ratio do you want?");
         var seed = Find(@"\bseed[ #:=]+(\d+)",1);
         var variants = Find(@"\b(\d+|one|two|three|four|five|ten)\s+(?:different |more )?(variations?|versions?|concepts?|options?|images?|alternatives?)\b",1);
+        if (sources is { Length: > 1 } && Has(@"\b(?:these|the|combine|blend|use|join)\s+(?:\d+|two|three|four)\s+images\b"))
+            variants = Find(@"\b(\d+|one|two|three|four|five|ten)\s+(?:different |more )?(variations?|versions?|concepts?|options?|alternatives?)\b",1);
         var count = variants == "" || combine != "single" ? 1 : Number(variants);
         if (count is < 1 or > 4 || Math.Max(1,sizes.Count)*count > 4 || local && count > 1)
             throw new ArgumentException("Choose one to four total exports. For variations, ask for a new generation.");
