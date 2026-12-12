@@ -9,12 +9,12 @@ namespace CSweet.Agent.GenerativeArtist;
 /// generative media providers. It declares the core <c>artist</c> role, so it can fill an artist
 /// seat in any business, including a game studio's <c>game-artist</c> seat.
 /// </summary>
-public sealed class GenerativeArtistAgent : CSweetAgentBase
+public sealed partial class GenerativeArtistAgent : CSweetAgentBase
 {
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "0.1.0";
+    public const string AgentVersion = "0.2.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -25,14 +25,8 @@ public sealed class GenerativeArtistAgent : CSweetAgentBase
     public override string Version => AgentVersion;
 
     protected override AgentConfigurationBuilder Configure(AgentConfigurationBuilder builder) => builder
-        .LlmProvider("llmProviderId", "Reasoning service", required: false)
-        .LlmModel("llmModel", "Reasoning model", "llmProviderId", required: false);
-
-    public override Task<DelegationResponse> HandleDelegationReceivedAsync(
-        DelegationSnapshot delegation, AgentRuntimeContext context, CancellationToken cancellationToken) =>
-        Task.FromResult<DelegationResponse>(new DelegationResponse.Clarification(
-            "I create AI-generated images and video for a project. Tell me the project, whether you want an image " +
-            "or a video, and a short brief of what it should show."));
+        .LlmProvider("llmProviderId", "Reasoning service", required: true)
+        .LlmModel("llmModel", "Reasoning model", "llmProviderId", required: true);
 
     protected override async Task<AgentWorkResult> ExecuteCapabilityCoreAsync(
         AgentCapabilityRequest request, AgentRuntimeContext context, CancellationToken cancellationToken)
@@ -42,6 +36,7 @@ public sealed class GenerativeArtistAgent : CSweetAgentBase
         {
             return request.Capability switch
             {
+                WorkManagementCapabilityNames.ExecutionRun => await RunAsync(request, context, cancellationToken),
                 CreateCapability => await CreateAsync(request, DeserializePayload<CreateArtRequest>(request.Arguments), context, cancellationToken),
                 ResultCapability => await ReadResultAsync(DeserializePayload<ReadArtResultRequest>(request.Arguments), context, cancellationToken),
                 _ => AgentWorkResult.Failure($"Capability '{request.Capability}' is not supported.")
@@ -64,9 +59,10 @@ public sealed class GenerativeArtistAgent : CSweetAgentBase
     }
 
     private async Task<AgentWorkResult> CreateAsync(
-        AgentCapabilityRequest work, CreateArtRequest? input, AgentRuntimeContext context, CancellationToken cancellationToken)
+        AgentCapabilityRequest work, CreateArtRequest? input, AgentRuntimeContext context, CancellationToken cancellationToken,
+        MediaJobOrigin? origin = null, string? key = null, PromptDraft? prompt = null)
     {
-        if (input is null || input.WorkstreamId == Guid.Empty) return AgentWorkResult.Failure("workstreamId is required.");
+        if (input is null || input.WorkstreamId == Guid.Empty && origin?.ConversationId is null) return AgentWorkResult.Failure("workstreamId is required.");
         if (string.IsNullOrWhiteSpace(input.Brief)) return AgentWorkResult.Failure("brief is required.");
         if (!ArtMediaKinds.IsKnown(input.MediaKind)) return AgentWorkResult.Failure("mediaKind must be 'image' or 'video'.");
         if (input.Width is <= 0 || input.Height is <= 0) return AgentWorkResult.Failure("width and height must be positive.");
@@ -83,7 +79,7 @@ public sealed class GenerativeArtistAgent : CSweetAgentBase
 
         await context.ReportProgressAsync(new { stage = "writing-prompt", message = "Turning the brief into a prompt." }, cancellationToken);
         var settings = Settings;
-        var draft = await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
+        var draft = prompt ?? await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
             input.MediaKind, input.Brief, cancellationToken);
 
         var mediaInput = JsonSerializer.SerializeToElement(new
@@ -99,9 +95,14 @@ public sealed class GenerativeArtistAgent : CSweetAgentBase
         }, Web);
 
         await context.ReportProgressAsync(new { stage = "queueing", message = $"Queueing {Describe(operationTypeKey)}." }, cancellationToken);
+        var matching = provider.Operations.Where(x => x.OperationTypeKey == operationTypeKey).ToArray();
+        var selected = matching.SingleOrDefault(x => x.IsDefault) ?? (matching.Length == 1 ? matching[0] : null);
+        if (matching.Length > 1 && selected == null)
+            return AgentWorkResult.Failure("Ask the owner to select a default " + Describe(operationTypeKey) + " workflow.");
         var jobElement = await context.Platform.RequestMediaJobAsync(new RequestMediaJobRequest(
             input.WorkstreamId, input.WorkItemId, provider.InstallationId, operationTypeKey, mediaInput,
-            JsonSerializer.SerializeToElement(new { }, Web), IdempotencyKey(work)), cancellationToken);
+            JsonSerializer.SerializeToElement(new { operationConfigurationId = selected?.Id }, Web),
+            key ?? IdempotencyKey(work)) { Origin = origin }, cancellationToken);
         var job = jobElement.Deserialize<MediaJob>(Web)
             ?? throw new JsonException("The media service returned an empty job.");
 
@@ -116,6 +117,8 @@ public sealed class GenerativeArtistAgent : CSweetAgentBase
         var element = await context.Platform.ReadMediaJobsAsync(new ReadMediaJobRequest(JobId: input.JobId), cancellationToken);
         var job = element.Deserialize<List<MediaJob>>(Web)?.SingleOrDefault(x => x.Id == input.JobId);
         if (job is null) return AgentWorkResult.Failure("The media job was not found.");
+        if (job.Origin?.ConversationId != null)
+            return AgentWorkResult.Failure("Conversation results are delivered privately in the original chat.");
         return AgentWorkResult.Success(new ArtResultResponse(job.Id, job.WorkstreamId, job.Status,
             job.Assets.Select(x => new ArtAsset(x.Id, x.FileName, x.ContentType, x.Size, x.Sha256, x.Width, x.Height, x.DurationSeconds)).ToList(),
             job.ErrorCode, job.ErrorMessage, Provenance(job.OperationTypeKey, job.ProviderInstallationId)));
@@ -133,7 +136,8 @@ public sealed class GenerativeArtistAgent : CSweetAgentBase
     /// <summary>Deterministic choice so redelivery picks the same provider.</summary>
     internal static MediaProviderSummary? SelectProvider(IEnumerable<MediaProviderSummary> providers, string operationTypeKey) =>
         providers.Where(x => x.Eligible && x.OperationTypeKeys.Contains(operationTypeKey, StringComparer.Ordinal))
-            .OrderBy(x => x.InstallationId).FirstOrDefault();
+            .OrderByDescending(x => x.Operations.Any(o => o.IsDefault && o.OperationTypeKey == operationTypeKey))
+            .ThenBy(x => x.InstallationId).FirstOrDefault();
 
     internal static string IdempotencyKey(AgentCapabilityRequest work) => $"generative-art.create:{work.WorkId:N}";
 

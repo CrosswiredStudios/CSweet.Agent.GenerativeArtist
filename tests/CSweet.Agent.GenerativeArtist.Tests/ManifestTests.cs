@@ -27,6 +27,9 @@ public sealed class ManifestTests
         var manifest = await AgentManifestLoader.LoadAsync(Path.Combine(RepositoryRoot(), "csweet-plugin.json"), CancellationToken.None);
 
         Assert.Equal(["artist"], manifest.RolePolicy!.DeclaredRoleKeys);
+        Assert.False(manifest.RolePolicy.RequiresProject);
+        Assert.Contains("work.execution.run", manifest.Capabilities);
+        Assert.Contains(manifest.Requires, x => x.Name == CommunicationCapabilities.MessageSend);
         Assert.True(RoleTaxonomy.SatisfiesRole(manifest.RolePolicy.DeclaredRoleKeys, "game-artist"));
         Assert.Contains(GenerativeArtistAgent.ResultCapability, manifest.Capabilities);
         foreach (var grant in new[]
