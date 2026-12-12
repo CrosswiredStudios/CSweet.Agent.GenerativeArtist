@@ -23,7 +23,7 @@ internal static class ExportPlanner
         ? Number(text) : double.Parse(text, CultureInfo.InvariantCulture);
 
     internal static CreateArtRequest Build(string action, string prompt, string brief, Guid project, Guid? item,
-        Guid[]? sources, bool sourceVideo)
+        Guid[]? sources, bool sourceVideo, bool stabilize = false)
     {
         var text = brief.ToLowerInvariant();
         string Find(string pattern, int group = 0) => Regex.Match(text,pattern,RegexOptions.CultureInvariant,
@@ -97,7 +97,10 @@ internal static class ExportPlanner
         var rect = Regex.Match(text,@"\bcrop rectangle (\d+),(\d+),(\d+),(\d+)");
         int? Coord(int i) => rect.Success ? Number(rect.Groups[i].Value) : null;
         if (max != "" && Number(max) is < 1 or > 131072) throw new ArgumentException("Choose a limit up to 131072 KB.");
-        var spec = new MediaExport(
+        stabilize = local && (stabilize || Has(@"\b(stabili[sz](?:e|ation|ing)|deshake|remove (?:the )?(?:camera )?shake)\b"));
+        if (stabilize && (!sourceVideo || sources?.Length != 1 || frame != null || !video))
+            throw new ArgumentException("Select a single video to stabilize.");
+        var spec = new MediaExport(Stabilize:stabilize,
             Fit: Has(@"\b(pad|padding|fit|letterbox|without (?:cropping|cutting))\b") ? "contain" :
                 Has(@"\bstretch to\b") ? "stretch" : "cover",
             Format: format.Length == 0 ? null : format, Seconds:length, Start:start, Fps:fps == "" ? null : Number(fps),

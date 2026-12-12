@@ -17,7 +17,7 @@
   },
   "id": "com.csweet.generative-artist",
   "name": "Kai Nakoa",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -113,14 +113,31 @@
               "object",
               "null"
             ],
-            "description": "Optional validated local or post-generation media exports. See MediaProduction and MediaExport.",
+            "description": "Optional local or post-generation exports. A local video export can set stabilize or subjectPath. See MediaProduction and MediaExport.",
             "properties": {
               "exports": {
                 "type": "array",
                 "minItems": 1,
                 "maxItems": 4,
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "stabilize": { "type": "boolean" },
+                    "subjectPath": {
+                      "type": ["array", "null"],
+                      "description": "Six normalized subject centers at the midpoints of equal source video intervals.",
+                      "minItems": 6,
+                      "maxItems": 6,
+                      "items": {
+                        "type": "object",
+                        "required": ["x", "y"],
+                        "properties": {
+                          "x": { "type": "number", "minimum": 0, "maximum": 1 },
+                          "y": { "type": "number", "minimum": 0, "maximum": 1 }
+                        }
+                      }
+                    }
+                  }
                 }
               },
               "local": {

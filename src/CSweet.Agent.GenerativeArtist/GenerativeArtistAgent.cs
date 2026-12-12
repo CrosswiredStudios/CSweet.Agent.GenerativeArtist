@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "0.3.0";
+    public const string AgentVersion = "0.4.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -66,7 +66,8 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
 
     private async Task<AgentWorkResult> CreateAsync(
         AgentCapabilityRequest work, CreateArtRequest? input, AgentRuntimeContext context, CancellationToken cancellationToken,
-        MediaJobOrigin? origin = null, string? key = null, PromptDraft? prompt = null)
+        MediaJobOrigin? origin = null, string? key = null, PromptDraft? prompt = null,
+        bool follow = false, AgentMediaReferenceContent? video = null)
     {
         if (input is null || input.WorkstreamId == Guid.Empty && origin?.ConversationId is null) return AgentWorkResult.Failure("workstreamId is required.");
         if (string.IsNullOrWhiteSpace(input.Brief)) return AgentWorkResult.Failure("brief is required.");
@@ -94,7 +95,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             return AgentWorkResult.Failure("Schedule the work item instead of delaying assigned execution.");
         var budget = Math.Clamp(Settings.GetInt32("maxOutputs",4),1,4);
         if (input.Production is { } plan && (plan.Exports is not { Count: >= 1 and <= 4 } ||
-            plan.Variants is < 1 or > 4 || plan.Exports.Count * plan.Variants > budget))
+            plan.Exports.Any(e=>e==null) || plan.Variants is < 1 or > 4 || plan.Exports.Count * plan.Variants > budget))
             return AgentWorkResult.Failure($"This installation allows at most {budget} outputs per request.");
         bool localOnly = Settings.GetBoolean("localMediaOnly") || input.Production?.LocalOnly == true ||
             input.Production?.Variants > 1;
@@ -102,10 +103,12 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         var providers = await context.Platform.ReadMediaProvidersAsync(
             new ReadMediaProviderCatalogRequest([operationTypeKey]), cancellationToken);
         // Older hosts ignore unknown JSON fields. Do not turn a crop into a generative edit there.
+        bool motion = follow || input.Production?.Exports.Any(e=>e.Stabilize || e.SubjectPath != null) == true;
         var candidates = providers.Where(x => input.Production == null && !localOnly ||
             x.ConfigurationSchemas.ValueKind == JsonValueKind.Object &&
             x.ConfigurationSchemas.TryGetProperty("media.production.v1",out var support) &&
             support.ValueKind == JsonValueKind.Object &&
+            (!motion || support.TryGetProperty("videoMotion",out var enabled) && enabled.ValueKind == JsonValueKind.True) &&
             (input.Production?.Local == true || !localOnly ||
                 support.TryGetProperty("localProvider",out var local) && local.ValueKind == JsonValueKind.True));
         if (input.Technique is { Length: > 0 } technique)
@@ -116,12 +119,22 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                 .Where(p => p.Operations.Any(o => o.OperationTypeKey == operationTypeKey));
         }
         var provider = SelectProvider(candidates, operationTypeKey);
+        if (provider is null && motion)
+            return AgentWorkResult.Failure("Update Headquarters and enable a video editing operation with local motion support.");
         if (provider is null)
             return AgentWorkResult.Failure(
                 $"No connected generative media provider offers {Describe(operationTypeKey)}. " +
                 (input.Technique == null ? "" : $"Enable a compatible [{input.Technique}] workflow. ") +
                 "Ask the owner to add one under Settings > Generative media.");
 
+        if (follow)
+        {
+            try { input = await FollowSubjectAsync(context,input,origin,video,cancellationToken); }
+            catch (Exception e) when (e is InvalidOperationException or AgentModelJsonException or PlatformCapabilityException)
+            {
+                return AgentWorkResult.Failure("I couldn't track that subject. Check the clip and vision model or choose a fixed crop.");
+            }
+        }
         await context.ReportProgressAsync(new { stage = "writing-prompt", message = "Turning the brief into a prompt." }, cancellationToken);
         var settings = Settings;
         var draft = prompt ?? (input.Production?.Local == true ? PromptWriter.Fallback(input.Brief) : await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),

@@ -39,7 +39,9 @@ public sealed partial class GenerativeArtistAgent
         A crop or export must preserve the original pixels except for the requested transform.
         For finish give a short description of the edit in prompt. Use edit for generative changes.
         Input references can include video for finish. Never promise unconfigured tools or visual inspection.
-        For motion tracking, speech synthesis or edits needing unsupported analysis, explain the limitation.
+        Local stabilization and a crop following a moving subject in one existing video use finish,
+        with technique stabilize or tracking respectively. Use tracking only for a moving crop.
+        For speech synthesis or edits needing unsupported analysis, explain the limitation.
         For requests for multiple variants use a prompt that allows the requested variation.
         image/video create NEW media from text. edit modifies an image. animate turns an image into video.
         Use edit for a still revision such as "make it warmer", animate for "animate that".
@@ -76,6 +78,7 @@ public sealed partial class GenerativeArtistAgent
                     throw new AgentModelJsonException("Choose one listed technique or leave it empty.");
                 if (x.Action is not ("image" or "video" or "edit" or "animate" or "finish"))
                     throw new AgentModelJsonException("Choose a supported action and provide a short reply for clarification.");
+                if (x.Technique is "stabilize" or "tracking") x = x with { Action="finish" };
                 var draft = PromptWriter.Normalize(new(x.Prompt ?? "", x.NegativePrompt));
                 return x with { Prompt = draft.Prompt, NegativePrompt = draft.NegativePrompt };
             }
@@ -204,7 +207,8 @@ public sealed partial class GenerativeArtistAgent
             var project = delegation?.WorkContext?.WorkstreamId ?? input.WorkContext?.WorkstreamId ?? Guid.Empty;
             var request = BuildRequest(choice, current, project, project == Guid.Empty ? null :
                 delegation?.WorkContext?.WorkItemId ?? input.WorkContext?.WorkItemId, ids, videoInput);
-            if (primary != null && request.Production is { Local:true,Combine:"single" } plan &&
+            bool follow = FollowRequested(choice,current,videoInput);
+            if (!follow && primary != null && request.Production is { Local:true,Combine:"single" } plan &&
                 plan.Exports.Any(e => e.Fit=="cover" && e.Width!=null && e.CropX==null) &&
                 Regex.IsMatch(current,@"\b(smart crop|intelligent crop|reframe|keep .{1,80} (?:in frame|cent[er]+d|visible))\b",RegexOptions.IgnoreCase))
             {
@@ -214,14 +218,17 @@ public sealed partial class GenerativeArtistAgent
             }
             var work = new AgentCapabilityRequest(input.MessageId, CreateCapability, default);
             var result = await CreateAsync(work, request, context, ct, new(chat, input.MessageId, delegation?.Id),
-                key, new(choice.Prompt!, choice.NegativePrompt));
+                key, new(choice.Prompt!, choice.NegativePrompt), follow,
+                follow && primary != null ? new AgentMediaReferenceContent(primary.Id,primary.MessageId,chat,
+                    "attachment",primary.ContentType,primary.SizeBytes,primary.Sha256) : null);
             var exportPlan = CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),project,current,request.Production).Production!;
             var sizes = string.Join(", ", exportPlan.Exports.Where(e => e.Width.HasValue).Select(e => $"{e.Width} x {e.Height}"));
             var sizing = sizes.Length > 0 ? $" ({sizes})" : "";
             var resample = !exportPlan.Local && exportPlan.Exports.Any(e => e.Width > request.Width || e.Height > request.Height)
                 ? " I will resize the render to the requested dimensions." : "";
             var delay = exportPlan.DelayMinutes>0 ? $" Scheduled to start in {exportPlan.DelayMinutes} minutes." : "";
-            return result.Succeeded ? $"I queued your {request.MediaKind}{sizing}.{delay}{resample} I'll post the result here when it is ready."
+            var motion = follow ? " I'll reframe using six sampled positions." : "";
+            return result.Succeeded ? $"I queued your {request.MediaKind}{sizing}.{delay}{resample}{motion} I'll post the result here when it is ready."
                 : result.Error ?? "I couldn't queue this request.";
         }
     }
@@ -235,13 +242,18 @@ public sealed partial class GenerativeArtistAgent
         bool sourceVideo = false)
     {
         bool extend = choice.Technique == "extend";
-        var request = ExportPlanner.Build(extend ? "animate" : choice.Action, choice.Prompt!, text, project, item, sources, sourceVideo)
+        var request = ExportPlanner.Build(extend ? "animate" : choice.Action, choice.Prompt!, text, project, item, sources, sourceVideo,
+            stabilize:choice.Technique=="stabilize")
             with { Brief=text, Technique = choice.Action == "finish" || extend ? null : choice.Technique };
         if (!extend) return request;
         if (!sourceVideo || sources?.Length != 1 || request.Production?.Variants != 1)
             throw new ArgumentException("Attach one video to extend.");
         return request with { Production = request.Production with { Combine = "extend" } };
     }
+
+    private static bool FollowRequested(Intent choice,string text,bool video) =>
+        choice.Technique=="tracking" || video && choice.Action=="finish" &&
+        Regex.IsMatch(text,@"\b(follow(?:ing)?|track(?:ing)?|keep .{1,60} (?:centered|centred|in frame) as)\b",RegexOptions.IgnoreCase);
 
     private sealed record Focus(string Horizontal, string Vertical);
     private async Task<(double X,double Y)> ChooseFocusAsync(AgentRuntimeContext context,

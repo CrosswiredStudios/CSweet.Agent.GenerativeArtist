@@ -5,7 +5,7 @@ Creates AI-generated images and video from a brief using the company's connected
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `0.3.0` |
+| Agent version | `0.4.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
 | Specializations | `generative-media`, `image-generation`, `video-generation` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `work.execution.run` |
@@ -58,7 +58,7 @@ Message Kai directly to create a still or clip, revise a single attached image, 
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
 
-## Media production in 0.3.0
+## Media production in 0.4.0
 
 Install Headquarters with the media.production.v1 catalog entry and FFmpeg and FFprobe on the worker PATH. Configure an editing operation even for a local edit. Headquarters checks access through that operation and skips the provider call for a mechanical transform. The reasoning model still handles conversation. Use a vision-capable model for review and smart cropping.
 
@@ -69,10 +69,26 @@ Examples to send in Communications
 - Resize this image to 1280x720 and 800x800 without cropping.
 - Add title "Beacon" at the bottom in #FFFFFF.
 - Trim this video from 2 to 5 seconds at 30 fps.
+- Stabilize this video.
+- Crop this video to 540x960 and follow the lighthouse.
 - Extend this video by five seconds with a slow pan.
 - Extract the last frame as PNG.
 - Review this video for composition and artifacts.
 - Create a watercolor of a harbor. Start in 30 minutes.
+
+### Video framing
+
+In Communications, use Media tools, then Stabilize or Export at exact size and Follow subject. Edit the draft to name the subject before sending. A smart crop uses a fixed focus. Follow subject uses six frames from the original timeline. A vision model estimates the center within each frame. The worker interpolates those centers, keeps the crop inside the source and accounts for a trimmed start. Fast movement, occlusion and cuts between samples can cause drift. If the subject is ambiguous, identify it more clearly or choose a fixed crop. A failed request can be sent again as a new message.
+
+Use one MP4 or WebM up to two minutes and 16 megapixels. Visual following accepts up to 25 MiB and requires a model that accepts six images. Stabilization uses FFmpeg deshake and does not require visual analysis. Both require videoMotion from the media.production.v1 catalog. Use a sized cover crop for following. Apply looping, rotation, flips, fixed pixel crops and joins separately.
+
+For structured local video edits, set stabilize on an export or supply subjectPath as six objects with x and y values from 0 to 1 measured from the top left. Each point corresponds to the midpoint of one of six equal time intervals before trimming. An example request fragment follows.
+
+    {"local":true,"exports":[{"width":540,"height":960,"stabilize":true,
+      "subjectPath":[{"x":0.2,"y":0.5},{"x":0.3,"y":0.5},{"x":0.4,"y":0.5},
+                     {"x":0.5,"y":0.5},{"x":0.6,"y":0.5},{"x":0.7,"y":0.5}]}]}
+
+### Scheduling
 
 For one delayed start use 1 to 1440 minutes or 1 to 24 hours. Structured callers can set delayMinutes on production. Schedule assignments at the work item level. A review-only assignment checks project evidence and returns findings without rendering.
 
@@ -103,9 +119,9 @@ Profiles merge in that order. Use project:<workstream GUID>, product:<name> and 
      "campaign:launch":{"watermark":"Beacon","presets":{"hero":[
        {"width":1920,"height":1080,"format":"webp","maxBytes":600000}]}}}
 
-For a local, single-output text generation in direct chat, request production quality and end with a separate sentence "Allow one correction." Only a material defect may trigger a second generation. A retry uses its own stable request key. Audio tracks can be retained or muted. Soundtrack generation, speech, tracking, pose control and similar techniques need dedicated provider workflows.
+For a local, single-output text generation in direct chat, request production quality and end with a separate sentence "Allow one correction." Only a material defect may trigger a second generation. A retry uses its own stable request key. Audio tracks can be retained or muted. Soundtrack generation, speech, pose control and similar techniques need dedicated provider workflows.
 
-Worker limits include 8192 pixels per edge, 16 megapixels, even video dimensions, 120 seconds per export and 128 MiB per file. Local encoding has a 90-second timeout. If the byte limit cannot be met, reduce the dimensions or choose WebP. Enable opt-in live model tests with KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL. For live visual review point KAI_VISION_FIXTURE at a test PNG.
+Worker limits include 8192 pixels per edge, 16 megapixels, even video dimensions, 120 seconds per export and 128 MiB per file. Local encoding has a 90-second timeout. If the byte limit cannot be met, reduce the dimensions or choose WebP. Enable opt-in live model tests with KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL. For live visual review point KAI_VISION_FIXTURE at a test PNG. For the live framing test point KAI_VIDEO_FIXTURE to the directory of six numbered lighthouse JPEG samples produced by MediaFinisherTests. KAI_MOTION_PLAN optionally names the JSON output for the platform handoff test.
 
 ## Run locally
 

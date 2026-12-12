@@ -51,9 +51,10 @@ public sealed partial class GenerativeArtistAgent
             }
             var edit = choice.Action is "edit" or "animate" or "finish";
             if (edit && source.Length == 0) return Block("Provide source media with the task.");
-            var result = await CreateAsync(work, BuildRequest(choice, brief, a.WorkstreamId, a.ItemId, edit ? source : null,
-                a.Evidence.Any(e => e.Kind == "media-asset" && e.ContentType?.StartsWith("video/") == true)),
-                ctx, ct, new(AssignmentWorkId: work.WorkId), key, new(choice.Prompt!, choice.NegativePrompt));
+            var video = a.Evidence.Any(e => e.Kind == "media-asset" && e.ContentType?.StartsWith("video/") == true);
+            var result = await CreateAsync(work, BuildRequest(choice, brief, a.WorkstreamId, a.ItemId, edit ? source : null, video),
+                ctx, ct, new(AssignmentWorkId: work.WorkId), key, new(choice.Prompt!, choice.NegativePrompt),
+                FollowRequested(choice,brief,video));
             if (!result.Succeeded) return Block(result.Error ?? "Generation could not start.");
             return AgentWorkResult.WaitForMedia(result.Value!.Value.Deserialize<CreateArtResponse>(Web)!.JobId);
         }

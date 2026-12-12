@@ -12,6 +12,8 @@ internal static class CreativeProfiles
     internal static (string Guidance,MediaProduction? Production) Apply(string json, Guid project,
         string brief, MediaProduction? production)
     {
+        if (production != null && (production.Exports == null || production.Exports.Any(e=>e==null)))
+            throw new ArgumentException("Specify a valid list of exports.");
         if (string.IsNullOrWhiteSpace(json)) return ("",production);
         Dictionary<string,BrandKit>? profiles;
         try
@@ -46,6 +48,8 @@ internal static class CreativeProfiles
             if (!presets.TryGetValue(preset.Groups[1].Value,out var exports) || exports is not {Length:>=1 and <=4} ||
                 exports.Any(e=>e==null || e.Width==null || e.Height==null))
                 throw new ArgumentException("Choose a configured preset with one to four sized exports.");
+            if (production?.Exports.Any(e=>e.Stabilize)==true)
+                exports=exports.Select(e=>e with { Stabilize=true }).ToArray();
             production=(production ?? new MediaProduction(exports)) with { Exports=exports };
         }
         if (production!=null)

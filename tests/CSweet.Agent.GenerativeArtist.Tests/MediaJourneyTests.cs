@@ -53,11 +53,18 @@ public class MediaJourneyTests
         {
             var supplied = messages.ToList();
             Seen = Assert.Single(supplied.SelectMany(m => m.Contents).OfType<AgentMediaReferenceContent>());
-            if (Environment.GetEnvironmentVariable("KAI_VISION_FIXTURE") is { Length: > 0 } file)
+            var video = Seen.ContentType.StartsWith("video/");
+            if (Environment.GetEnvironmentVariable(video ? "KAI_VIDEO_FIXTURE" : "KAI_VISION_FIXTURE") is { Length: > 0 } file)
             {
                 // Only the test transport resolves the reference. Production resolves it inside the authorized broker.
                 var parts = supplied.Last().Contents;
-                parts[parts.IndexOf(Seen)] = new DataContent(await File.ReadAllBytesAsync(file,cancellationToken),"image/png");
+                if (video)
+                {
+                    parts.Remove(Seen);
+                    for (int i=0;i<6;i++)
+                        parts.Add(new DataContent(await File.ReadAllBytesAsync(Path.Combine(file,$"{i}.jpg"),cancellationToken),"image/jpeg"));
+                }
+                else parts[parts.IndexOf(Seen)] = new DataContent(await File.ReadAllBytesAsync(file,cancellationToken),"image/png");
                 using var vision = TestModelEndpoint.FromEnvironment("CSWEET_TEST_MODEL")!.CreateChatClient();
                 var live = await vision.GetResponseAsync(supplied,options,cancellationToken);
                 Answer = live.Text;
@@ -118,7 +125,7 @@ public class MediaJourneyTests
 
     private CommunicationAttachment Image(Guid id) => new(Guid.NewGuid(), id, "source.png", "image/png", 12, "hash")
         { MediaAssetId = reference };
-    private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false)
+    private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true)
     {
         var last = Guid.NewGuid();
         var current = new CommunicationMessage(message, 2, chat, Guid.NewGuid(), "Owner", "Human", text, DateTimeOffset.UtcNow)
@@ -130,8 +137,8 @@ public class MediaJourneyTests
         {
             var kind = q.OperationTypeKeys!.Single();
             return Task.FromResult(new MediaProviderSummary[] {
-                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true } }), true),
-                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true } }), true)
+                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport } }), true),
+                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport } }), true)
                 { Operations = [new(operation, "local", kind, true)] } });
         });
         platform.RegisterCapability<ReadMediaJobRequest, MediaJob[]>(PlatformCapabilities.MediaJobRead, (q, _) =>
@@ -303,6 +310,87 @@ public class MediaJourneyTests
             ids.ValueKind == JsonValueKind.Array && ids.GetArrayLength()>0);
     }
 
+    private static bool MatchesLighthouse(IReadOnlyList<SubjectPoint> path) =>
+        path.Count==6 && path.All(p=>p.X is >=.15 and <=.34 && p.Y is >=.2 and <=.7);
+
+    [Fact]
+    public void Lighthouse_framing_check_detects_the_contact_sheet_coordinate_error()
+    {
+        using var fixture=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Fixtures","contact-sheet-offsets.json")));
+        var points=fixture.RootElement.GetProperty("positions").Deserialize<SubjectPoint[]>(Web)!;
+        Assert.False(MatchesLighthouse(points));
+    }
+
+    [Fact]
+    public async Task Following_crop_uses_authorized_samples_and_reuses_job_on_restart()
+    {
+        var input=Setup("Crop this video to 540x960 and follow the lighthouse.",attached:true,video:true);
+        bool live = Environment.GetEnvironmentVariable("KAI_LIVE")=="1" &&
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KAI_VIDEO_FIXTURE"));
+        var probe = new VisionProbe();
+        const string sample = """
+            {"positions":[{"x":0.25,"y":0.5},{"x":0.35,"y":0.5},{"x":0.45,"y":0.5},
+            {"x":0.55,"y":0.5},{"x":0.65,"y":0.5},{"x":0.75,"y":0.5}]}
+            """;
+        int step=0;
+        var id=Guid.NewGuid();
+        var host=new AgentTestHost(new GenerativeArtistAgent {
+            TestModel=()=>++step==1 ? live ? TestModelEndpoint.FromEnvironment("CSWEET_TEST_MODEL")!.CreateChatClient() :
+                new Script("finish","tracking") : live ? probe : new Script("review",fixture:sample)
+        },platform,businessId:org.ToString());
+        var result=await host.DeliverEventAsync(CommunicationEvents.MessageReceived,input,id);
+        Assert.True(result.Succeeded,result.Error);
+        if (live) Assert.Equal(input.Attachments.Single().Id,probe.Seen?.AttachmentId);
+        Assert.True(requests.Count>0,probe.Answer);
+        await Host("finish").DeliverEventAsync(CommunicationEvents.MessageReceived,input,id);
+        var q=Assert.Single(requests);
+        Assert.Equal("media.video.edit.v1",q.OperationTypeKey);
+        Assert.Equal(reference,q.Input.GetProperty("sourceAssetIds")[0].GetGuid());
+        var plan=q.Input.GetProperty("production").Deserialize<MediaProduction>(Web)!;
+        Assert.True(plan.Local);
+        var export=Assert.Single(plan.Exports);
+        Assert.Equal(540,export.Width);
+        Assert.Equal(960,export.Height);
+        Assert.Equal(6,export.SubjectPath!.Count);
+        if (!live) Assert.Equal(.75,export.SubjectPath[5].X);
+        else
+        {
+            // The retained lighthouse is near the left quarter in all six frames.
+            Assert.True(MatchesLighthouse(export.SubjectPath),probe.Answer);
+        }
+        if (live && Environment.GetEnvironmentVariable("KAI_MOTION_PLAN") is { Length: > 0 } file)
+            await File.WriteAllTextAsync(file,JsonSerializer.Serialize(plan,Web));
+    }
+
+    [Fact]
+    public async Task Stabilizing_existing_clip_is_local_without_sizing_or_vision()
+    {
+        var input=Setup("Stabilize this video.",attached:true,video:true);
+        var result=await Host("finish",Environment.GetEnvironmentVariable("KAI_LIVE")=="1")
+            .DeliverEventAsync(CommunicationEvents.MessageReceived,input);
+        Assert.True(result.Succeeded,result.Error);
+        var plan=Assert.Single(requests).Input.GetProperty("production").Deserialize<MediaProduction>(Web)!;
+        Assert.True(plan.Local);
+        Assert.True(Assert.Single(plan.Exports).Stabilize);
+    }
+
+    [Theory]
+    [InlineData(false,"{}")]
+    [InlineData(true,"{\"positions\":[]}")]
+    [InlineData(true,"{\"positions\":[{\"x\":5}]}")]
+    public async Task Following_crop_stops_if_unavailable_or_ambiguous(bool supported,string answer)
+    {
+        var input=Setup("Crop this video to 540x960 and follow the subject.",attached:true,video:true,motionSupport:supported);
+        int step=0;
+        var host=new AgentTestHost(new GenerativeArtistAgent {
+            TestModel=()=>++step==1 ? new Script("finish","tracking") : new Script("review",fixture:answer)
+        },platform,businessId:org.ToString());
+        var result=await host.DeliverEventAsync(CommunicationEvents.MessageReceived,input);
+        Assert.True(result.Succeeded,result.Error);
+        Assert.Equal(supported?2:1,step);
+        Assert.Empty(requests);
+    }
+
     [Fact]
     public async Task Smart_crop_uses_vision_for_framing_and_code_for_size()
     {
@@ -456,6 +544,49 @@ public class MediaJourneyTests
         if (accessible) Assert.Equal(asset.ToString(),Assert.Single(outcome.Evidence).Value);
         Assert.Equal(accessible?2:1,calls);
         Assert.Empty(requests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Assigned_following_crop_requires_current_project_video_grant(bool accessible)
+    {
+        Setup("Crop this video");
+        var project=Guid.NewGuid();
+        var input=new { organizationId=org,scope=WorkExecutionScopes.Task,sprintId=Guid.NewGuid(),
+            sprintExecutionId=Guid.NewGuid(),policyRevisionId=Guid.NewGuid(),workstreamId=project,itemId=Guid.NewGuid(),
+            stageExecutionId=Guid.NewGuid(),attemptId=Guid.NewGuid(),deadline=DateTimeOffset.UtcNow.AddHours(1),
+            item=new {title="Crop"},instructions="Crop to 320x560 and follow the runner.",
+            evidence=new[] { new WorkExecutionEvidence("media-asset","Runner",asset.ToString(),"video/mp4") },
+            permittedOutcomes=new[]{"completed"} };
+        platform.RegisterCapability<ReferenceMediaAssetRequest,MediaAssetReference>(PlatformCapabilities.MediaAssetReference,
+            (q,_)=>{
+                Assert.Equal(project,q.WorkstreamId);
+                Assert.Equal(asset,q.AssetId);
+                return Task.FromResult(new MediaAssetReference(asset,project,q.PurposeTypeKey,"video/mp4",
+                    "digest",125,"test-reference",DateTimeOffset.UtcNow.AddMinutes(accessible?1:-1)));
+            });
+        int calls=0;
+        var host=new AgentTestHost(new GenerativeArtistAgent {
+            TestModel=()=> ++calls==1 ? new Script("finish","tracking") :
+                new Script("review",fixture:JsonSerializer.Serialize(new {
+                    positions=Enumerable.Repeat(new { x=.5,y=.25 },6) }))
+        },platform,businessId:org.ToString());
+        var result=await host.ExecuteCapabilityAsync("work.execution.run",input);
+        if (accessible)
+        {
+            Assert.Equal("runtime.media.wait",result.FailureCode);
+            var q=Assert.Single(requests);
+            Assert.Equal(project,q.WorkstreamId);
+            Assert.Equal(asset,q.Input.GetProperty("sourceAssetIds")[0].GetGuid());
+            Assert.Equal(6,q.Input.GetProperty("production").GetProperty("exports")[0].GetProperty("subjectPath").GetArrayLength());
+        }
+        else
+        {
+            Assert.Empty(requests);
+            Assert.Equal(WorkExecutionDispositions.Blocked,result.Value!.Value.Deserialize<WorkExecutionOutcomeV1>(Web)!.Disposition);
+        }
+        Assert.Equal(accessible?2:1,calls);
     }
 
     [Fact]
