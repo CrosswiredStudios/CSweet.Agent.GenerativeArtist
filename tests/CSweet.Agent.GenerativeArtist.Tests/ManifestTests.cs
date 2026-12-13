@@ -16,6 +16,7 @@ public sealed class ManifestTests
         Assert.Equal(agent.AgentId, manifest.Id);
         Assert.Equal(agent.Version, manifest.Version);
         Assert.Contains(GenerativeArtistAgent.CreateCapability, manifest.Capabilities);
+        Assert.Contains(GenerativeArtistAgent.StoryboardCapability, manifest.Capabilities);
         Assert.True(File.Exists(Path.Combine(
             root,
             manifest.Runtime.ProjectPath!.Replace('/', Path.DirectorySeparatorChar))));

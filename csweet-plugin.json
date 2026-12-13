@@ -17,7 +17,7 @@
   },
   "id": "com.csweet.generative-artist",
   "name": "Kai Nakoa",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -36,6 +36,7 @@
     "maximumVersion": "2.x"
   },
   "provides": [
+    {"name":"generative-art.storyboard.v1","description":"Plan a four-shot educational animation with sound cues. Does not request media.","inputSchema":{"type":"object","required":["brief","lesson","shots","idempotencyKey"],"properties":{"brief":{"type":"string","maxLength":600},"lesson":{"type":"string","maxLength":600},"shots":{"type":"array","items":{"type":"string","maxLength":240},"minItems":4,"maxItems":4},"idempotencyKey":{"type":"string","maxLength":180}},"additionalProperties":false},"outputSchema":{"type":"object","properties":{"shots":{"type":"array","items":{"type":"string","maxLength":450},"minItems":4,"maxItems":4}},"required":["shots"]},"executionTimeoutSeconds":300,"idempotency":"work-item","riskClass":"standard"},
     {
       "name": "generative-art.create.v1",
       "description": "Queue AI-generated image or video for a project from a brief. Returns the job and an AI-generated disclosure.",
