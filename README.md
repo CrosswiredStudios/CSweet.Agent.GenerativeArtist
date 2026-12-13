@@ -5,7 +5,7 @@ Creates AI-generated images and video from a brief using the company's connected
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `0.9.0` |
+| Agent version | `1.0.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
 | Specializations | `generative-media`, `image-generation`, `video-generation` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `work.execution.run` |
@@ -58,7 +58,7 @@ Message Kai directly to create a still or clip, revise a single attached image, 
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
 
-## Media production in 0.9.0
+## Media production in 1.0.0
 
 Install Headquarters with the media.production.v1 catalog entry and FFmpeg and FFprobe on the worker PATH. Configure an editing operation even for a local edit. Headquarters checks access through that operation and skips the provider call for a mechanical transform. The reasoning model still handles conversation. Use a vision-capable model for review and smart cropping.
 

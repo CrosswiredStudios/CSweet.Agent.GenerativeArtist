@@ -44,6 +44,19 @@ public class MediaJourneyTests
             return response;
         }
     }
+    private sealed class RetainedPhotoClient(IChatClient model, string path) : DelegatingChatClient(model)
+    {
+        public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            var supplied = messages.ToList();
+            var parts = supplied.Last().Contents;
+            var file = Assert.Single(parts.OfType<AgentMediaAssetReferenceContent>());
+            parts[parts.IndexOf(file)] = new DataContent(await File.ReadAllBytesAsync(path,cancellationToken),"image/png");
+            return await base.GetResponseAsync(supplied, options, cancellationToken);
+        }
+    }
+
     private sealed class VisionProbe : IChatClient
     {
         public AgentMediaReferenceContent? Seen { get; private set; }
@@ -434,7 +447,12 @@ public class MediaJourneyTests
     [InlineData(true)]
     public async Task Production_correction_survives_redelivery_without_a_third_render(bool transparent)
     {
-        var input=Setup("Make a lighthouse in production quality" + (transparent ? " on a transparent background" : "") +
+        var photo = Environment.GetEnvironmentVariable("KAI_VISION_FIXTURE");
+        var inspectLive = !transparent && Environment.GetEnvironmentVariable("KAI_LIVE") == "1" &&
+            !string.IsNullOrEmpty(photo);
+        // The live fixture is a real lighthouse. Give the reviewer a deliberately incompatible brief.
+        var input=Setup((inspectLive ? "Make a close-up photo of a yellow school bus in a desert in production quality"
+            : "Make a lighthouse in production quality") + (transparent ? " on a transparent background" : "") +
             ". Allow one correction.",imageTools:transparent);
         var first = new AgentTestHost(new GenerativeArtistAgent {
             TestModel=()=>new Script("image",transparent ? "transparent" : null)
@@ -448,6 +466,7 @@ public class MediaJourneyTests
         platform.RegisterCapability<RequestMediaJobRequest, MediaJob>(PlatformCapabilities.MediaJobRequest, (r,_) =>
         {
             requests.Add(r);
+            if (inspectLive) Assert.Contains("bus",r.Input.GetProperty("prompt").GetString()!,StringComparison.OrdinalIgnoreCase);
             Assert.Equal(original.Origin,r.Origin);
             Assert.True(r.Input.GetProperty("production").GetProperty("localOnly").GetBoolean());
             if (transparent) Assert.Equal("cutout",r.Input.GetProperty("production").GetProperty("imageTool").GetString());
@@ -460,7 +479,9 @@ public class MediaJourneyTests
         async Task Wake(MediaJob retained)
         {
             var host=new AgentTestHost(new GenerativeArtistAgent {
-                TestModel=()=>new Script("review",fixture:"""{"findings":"Missing the lighthouse.","correction":"Center the lighthouse."}""")
+                TestModel=()=>inspectLive
+                    ? new RetainedPhotoClient(TestModelEndpoint.FromEnvironment("CSWEET_TEST_MODEL")!.CreateChatClient(),photo!)
+                    : new Script("review",fixture:"""{"findings":"Missing the lighthouse.","correction":"Center the lighthouse."}""")
             },platform,businessId:org.ToString());
             var delivery=await host.DeliverEventAsync(WorkstreamEventNames.MediaJobCompletedV1,
                 new { aggregateId=retained.Id,aggregateType="MediaJob" });
