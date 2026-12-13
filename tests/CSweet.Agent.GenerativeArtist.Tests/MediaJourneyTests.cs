@@ -57,15 +57,18 @@ public class MediaJourneyTests
         }
     }
 
-    private sealed class VisionProbe : IChatClient
+    private sealed class VisionProbe(int expected = 1) : IChatClient
     {
+        public AgentMediaReferenceContent[] Ordered { get; private set; } = [];
         public AgentMediaReferenceContent? Seen { get; private set; }
         public string? Answer { get; private set; }
         public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default)
         {
             var supplied = messages.ToList();
-            Seen = Assert.Single(supplied.SelectMany(m => m.Contents).OfType<AgentMediaReferenceContent>());
+            Ordered = supplied.SelectMany(m => m.Contents).OfType<AgentMediaReferenceContent>().ToArray();
+            Assert.Equal(expected, Ordered.Length);
+            Seen = Ordered[0];
             var video = Seen.ContentType.StartsWith("video/");
             if (Environment.GetEnvironmentVariable(video ? "KAI_VIDEO_FIXTURE" : "KAI_VISION_FIXTURE") is { Length: > 0 } file)
             {
@@ -78,12 +81,17 @@ public class MediaJourneyTests
                         parts.Add(new DataContent(await File.ReadAllBytesAsync(Path.Combine(file,$"{i}.jpg"),cancellationToken),"image/jpeg"));
                 }
                 else parts[parts.IndexOf(Seen)] = new DataContent(await File.ReadAllBytesAsync(file,cancellationToken),"image/png");
+                if (expected == 2)
+                {
+                    var other = Path.Combine(Path.GetDirectoryName(file)!, "image-to-image.png");
+                    parts[parts.IndexOf(Ordered[1])] = new DataContent(await File.ReadAllBytesAsync(other,cancellationToken),"image/png");
+                }
                 using var vision = TestModelEndpoint.FromEnvironment("CSWEET_TEST_MODEL")!.CreateChatClient();
                 var live = await vision.GetResponseAsync(supplied,options,cancellationToken);
                 Answer = live.Text;
                 return live;
             }
-            Answer = "The lighthouse has strong contrast.";
+            Answer = expected == 2 ? "2 before 1 for morning light." : "The lighthouse has strong contrast.";
             return new ChatResponse(new ChatMessage(ChatRole.Assistant,Answer));
         }
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
@@ -122,6 +130,27 @@ public class MediaJourneyTests
         Assert.Equal(chat,probe.Seen?.ConversationId);
         Assert.Equal(input.Attachments.Single().Id,probe.Seen?.AttachmentId);
         Assert.Contains("lighthouse",probe.Answer,StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Visual_review_uses_both_alternatives_in_order_without_a_render()
+    {
+        var input = Setup("Compare and rank these two images for a calm morning poster. Label them 1 and 2.",
+            attached:true,extra:"other.png");
+        var probe = new VisionProbe(2);
+        int step = 0;
+        var host = new AgentTestHost(new GenerativeArtistAgent {
+            TestModel = () => ++step == 1 ? Environment.GetEnvironmentVariable("KAI_LIVE") == "1"
+                ? TestModelEndpoint.FromEnvironment("CSWEET_TEST_MODEL")!.CreateChatClient() : new Script("review") : probe
+        }, platform,businessId:org.ToString());
+        var result = await host.DeliverEventAsync(CommunicationEvents.MessageReceived,input);
+        Assert.True(result.Succeeded,result.Error);
+        Assert.Empty(requests);
+        Assert.Equal(input.Attachments.Select(a=>a.Id),probe.Ordered.Select(a=>a.AttachmentId));
+        Assert.All(probe.Ordered,a=>Assert.Equal(chat,a.ConversationId));
+        Assert.Contains("1",probe.Answer);
+        Assert.Contains("2",probe.Answer);
+        Assert.Contains(probe.Answer!,platform.Progress.Last().Deserialize<AgentTurnStreamEvent>(Web)!.Delta);
     }
 
     [Fact]
@@ -201,12 +230,25 @@ public class MediaJourneyTests
                 JsonSerializer.SerializeToElement(job==null?Array.Empty<MediaJob>():new[]{job},Web)));
         var result=await Host("image",Environment.GetEnvironmentVariable("KAI_LIVE")=="1").DeliverEventAsync(CommunicationEvents.MessageReceived,input,key);
         Assert.True(result.Succeeded,result.Error);
-        if(mode!="approved") { Assert.Empty(requests); return; }
+        if(mode != "approved") { Assert.Empty(requests); return; }
         await Host("edit").DeliverEventAsync(CommunicationEvents.MessageReceived,input,key);
         var accepted=Assert.Single(requests);
         Assert.Equal(MediaOperationTypeKeys.ImageEditV1,accepted.OperationTypeKey);
         Assert.Equal(reference,accepted.Input.GetProperty("approvedReferenceIds")[0].GetGuid());
         Assert.Equal(reference,accepted.Input.GetProperty("sourceAssetIds")[0].GetGuid());
+    }
+
+    [Fact]
+    public async Task Explicit_outpaint_preserves_the_canvas_tool_when_intake_omits_the_technique()
+    {
+        var input=Setup("Outpaint both sides to extend the scene.",attached:true,imageTools:true);
+        var delivery=Guid.NewGuid();
+        var result=await Host("edit").DeliverEventAsync(CommunicationEvents.MessageReceived,input,delivery);
+        Assert.True(result.Succeeded,result.Error);
+        await Host("edit").DeliverEventAsync(CommunicationEvents.MessageReceived,input,delivery);
+        var request=Assert.Single(requests);
+        Assert.Equal("outpaint",request.Input.GetProperty("production").GetProperty("imageTool").GetString());
+        Assert.Equal(reference,request.Input.GetProperty("sourceAssetIds")[0].GetGuid());
     }
 
     [Theory]
@@ -236,19 +278,22 @@ public class MediaJourneyTests
     [InlineData("different-requester")]
     [InlineData("different-author")]
     [InlineData("modified")]
+    [InlineData("long")]
+    [InlineData("continuous")]
     public async Task Storyboard_waits_for_approval_before_one_sequence(string mode)
     {
         var actor=Guid.NewGuid();
         var human=Guid.NewGuid();
-        var input=Setup("Storyboard a 6-second video in two shots about a yellow paper plane in a library.");
+        var input=Setup(mode=="long" ? "Storyboard a continuous 120-second video in twelve shots about a yellow paper plane." : mode=="continuous" ? "Storyboard a continuous 6-second video in two shots about a paper plane in a library." : "Storyboard a 6-second video in two shots about a yellow paper plane in a library.");
         var original=new CommunicationMessage(message,1,chat,human,"Owner","Human",input.Message,DateTimeOffset.UtcNow);
         List<CommunicationMessage> history=[original];
         platform.RegisterCapability<JsonElement,CommunicationMessages>(CommunicationCapabilities.ChatRead,(_,_) =>
             Task.FromResult(new CommunicationMessages(history)));
         AgentTestHost NewHost()=>new(new GenerativeArtistAgent {
-            TestModel=()=> Environment.GetEnvironmentVariable("KAI_LIVE")=="1" && mode=="approved" ?
+            TestModel=()=> Environment.GetEnvironmentVariable("KAI_LIVE")=="1" && mode is "approved" or "continuous" ?
                 TestModelEndpoint.FromEnvironment("CSWEET_TEST_MODEL")!.CreateChatClient() :
-                new Script("reply",fixture:"""{"shots":["Paper plane enters the library.","Paper plane lands."]}""")
+                new Script("reply",fixture: mode == "long" ? JsonSerializer.Serialize(new { shots = Enumerable.Range(1,12).Select(i=>$"Plane at window {i}.") }) :
+                    """{"shots":["Paper plane enters the library.","Paper plane lands."]}""")
         },platform,new AgentIdentity(actor.ToString(),"Kai",null,null,null,[],null,null,null),businessId:org.ToString());
         var first=await NewHost().DeliverEventAsync(CommunicationEvents.MessageReceived,input);
         Assert.True(first.Succeeded,first.Error);
@@ -265,12 +310,14 @@ public class MediaJourneyTests
         var second=await NewHost().DeliverEventAsync(CommunicationEvents.MessageReceived,decision,delivery);
         Assert.True(second.Succeeded,second.Error);
         await NewHost().DeliverEventAsync(CommunicationEvents.MessageReceived,decision,delivery);
-        if(mode!="approved"){Assert.Empty(requests);return;}
+        if(mode is not ("approved" or "continuous" or "long")){Assert.Empty(requests);return;}
         var req=Assert.Single(requests);
         var plan=req.Input.GetProperty("production").Deserialize<MediaProduction>(Web)!;
-        Assert.Equal(2,plan.Shots!.Count);
-        Assert.Equal(3,plan.ShotSeconds);
-        Assert.Equal(6,plan.Exports.Single().Seconds);
+        Assert.Equal(mode=="long" ? 12 : 2,plan.Shots!.Count);
+        Assert.Equal(mode is "continuous" or "long",plan.ContinuousShots);
+        Assert.Equal(mode=="long" ? 10 : 3,plan.ShotSeconds);
+        Assert.Equal(mode=="long" ? 120 : 6,plan.Exports.Single().Seconds);
+        if (mode=="long") Assert.Equal("Plane at window 12.", plan.Shots[11]);
         Assert.True(plan.LocalOnly);
         Assert.Equal(approve.Id,req.Origin!.MessageId);
         Assert.All(plan.Shots,shot=>Assert.Contains(shot,board));
@@ -296,9 +343,56 @@ public class MediaJourneyTests
         if (plan.FirstLast) Assert.Equal(asset,req.Input.GetProperty("sourceAssetIds")[1].GetGuid());
     }
 
+    [Fact]
+    public async Task Render_estimate_uses_selected_rates_without_submission()
+    {
+        var input=Setup("Estimate only: Create two variations of a lighthouse image.");
+        var result=await Host("image",Environment.GetEnvironmentVariable("KAI_LIVE")=="1")
+            .DeliverEventAsync(CommunicationEvents.MessageReceived,input);
+        Assert.True(result.Succeeded,result.Error);
+        Assert.Empty(requests);
+        var answer=platform.Progress.Last().Deserialize<AgentTurnStreamEvent>(Web)!.Delta;
+        Assert.Contains("USD 0.40",answer);
+        Assert.Contains("50 s",answer);
+        Assert.Contains("No job submitted",answer);
+    }
+
+    [Theory]
+    [InlineData("pose","Use this strict pose map to create an image of a ballet dancer in blue.")]
+    [InlineData("depth","Edit this depth map into an image of a snowy mountain, with exact depth map control.")]
+    [InlineData("music","Create a short video of a pianist with a dedicated orchestral score. audio:music")]
+    [InlineData("sfx","Create a five second video of thunder with synchronized sound effects. audio:sfx")]
+    [InlineData("voiceover","Generate a narrated video of a harbor. Voiceover says \"Hello, sailors\". audio:voiceover")]
+    public async Task Dedicated_workflow_binds_tag_and_authorized_source(string tag,string brief)
+    {
+        var edit=tag is "pose" or "depth";
+        var input=Setup(brief,attached:edit,operationName:"Studio ["+tag+"]");
+        var result=await Host(edit?"edit":"video",Environment.GetEnvironmentVariable("KAI_LIVE")=="1")
+            .DeliverEventAsync(CommunicationEvents.MessageReceived,input);
+        Assert.True(result.Succeeded,result.Error);
+        var req=Assert.Single(requests);
+        Assert.Equal(provider,req.ProviderInstallationId);
+        Assert.Equal(edit ? "media.image.edit.v1" : "media.video.generate.v1", req.OperationTypeKey);
+        if (edit) Assert.Equal(reference,req.Input.GetProperty("sourceAssetIds")[0].GetGuid());
+        else
+        {
+            Assert.True(req.Input.GetProperty("production").GetProperty("localOnly").GetBoolean());
+            Assert.True(req.Input.GetProperty("production").GetProperty("generateAudio").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task Dedicated_audio_never_falls_back_to_unrelated_video()
+    {
+        var input=Setup("Create a narrated film. audio:voiceover");
+        await Host("video").DeliverEventAsync(CommunicationEvents.MessageReceived,input);
+        Assert.Empty(requests);
+        Assert.Contains("[voiceover]",platform.Progress.Last().Deserialize<AgentTurnStreamEvent>(Web)!.Delta);
+    }
+
     private CommunicationAttachment Image(Guid id) => new(Guid.NewGuid(), id, "source.png", "image/png", 12, "hash")
         { MediaAssetId = reference };
-    private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true, bool imageTools = false, string? extra = null)
+    private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true, bool imageTools = false, string? extra = null, string operationName = "local")
     {
         var last = Guid.NewGuid();
         var current = new CommunicationMessage(message, 2, chat, Guid.NewGuid(), "Owner", "Human", text, DateTimeOffset.UtcNow)
@@ -311,9 +405,9 @@ public class MediaJourneyTests
         {
             var kind = q.OperationTypeKeys!.Single();
             return Task.FromResult(new MediaProviderSummary[] {
-                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, timedCaptions=true, motionOperations=new[]{operation}, sequenceOperations=new[]{operation}, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true),
-                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, timedCaptions=true, motionOperations=new[]{operation}, sequenceOperations=new[]{operation}, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true)
-                { Operations = [new(operation, "local", kind, true)] } });
+                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, timedCaptions=true, motionOperations=new[]{operation}, sequenceOperations=new[]{operation}, continuousOperations=new[]{operation}, renderEstimates=new[]{new { id=operation, usdPerRender=.2m, secondsPerRender=25, maxRenders=12 }}, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true),
+                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, timedCaptions=true, motionOperations=new[]{operation}, sequenceOperations=new[]{operation}, continuousOperations=new[]{operation}, renderEstimates=new[]{new { id=operation, usdPerRender=.2m, secondsPerRender=25, maxRenders=12 }}, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true)
+                { Operations = [new(operation, operationName, kind, true)] } });
         });
         platform.RegisterCapability<ReadMediaJobRequest, MediaJob[]>(PlatformCapabilities.MediaJobRead, (q, _) =>
             Task.FromResult<MediaJob[]>(job == null || q.JobId.HasValue && q.JobId != job.Id ||

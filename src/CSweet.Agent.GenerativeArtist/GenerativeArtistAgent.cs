@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "1.0.0";
+    public const string AgentVersion = "1.1.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -67,7 +67,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     private async Task<AgentWorkResult> CreateAsync(
         AgentCapabilityRequest work, CreateArtRequest? input, AgentRuntimeContext context, CancellationToken cancellationToken,
         MediaJobOrigin? origin = null, string? key = null, PromptDraft? prompt = null,
-        bool follow = false, AgentMediaReferenceContent? video = null, Guid[]? approved = null)
+        bool follow = false, AgentMediaReferenceContent? video = null, Guid[]? approved = null, Action<string>? estimate = null, bool estimateOnly = false)
     {
         if (input is null || input.WorkstreamId == Guid.Empty && origin?.ConversationId is null) return AgentWorkResult.Failure("workstreamId is required.");
         if (string.IsNullOrWhiteSpace(input.Brief)) return AgentWorkResult.Failure("brief is required.");
@@ -97,6 +97,16 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         if (input.Production is { } plan && (plan.Exports is not { Count: >= 1 and <= 4 } ||
             plan.Exports.Any(e=>e==null) || plan.Variants is < 1 or > 4 || plan.Exports.Count * plan.Variants > budget))
             return AgentWorkResult.Failure($"This installation allows at most {budget} outputs per request.");
+        if (input.Technique is "pose" or "depth" &&
+            (input.SourceAssetIds is not { Count: 1 } || input.MediaKind != "image"))
+            return AgentWorkResult.Failure("Attach one matching pose or depth control map for an image edit.");
+        if (input.Technique is "voiceover" or "music" or "sfx")
+        {
+            if (input.MediaKind != "video" || input.Production?.Local == true ||
+                input.Production?.Exports.Any(e=>e.Mute || e.Frame!=null)==true)
+                return AgentWorkResult.Failure("Choose a video with sound for this audio workflow.");
+            input=input with { Production=(input.Production ?? new MediaProduction([new()])) with { LocalOnly=true, GenerateAudio=true } };
+        }
         if (input.Technique is "first-last" or "soundtrack" or "narration")
         {
             var videoPlan=input.Production ?? new MediaProduction([new()]);
@@ -149,15 +159,17 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                 return AgentWorkResult.Failure("Choose PNG or WebP without a color key for AI image tools.");
             input = input with { Production = production with { ImageTool = imageTool, LocalOnly = true } };
         }
+        if (input.Production is { ContinuousShots:true, Shots:null })
+            return AgentWorkResult.Failure("Continuity requires a storyboard.");
         if (input.Production?.Shots is { } scenes)
         {
             var sequence=input.Production;
-            if (scenes.Count is <2 or >6 || scenes.Any(s=>string.IsNullOrWhiteSpace(s) || s.Length>1600) ||
+            if (scenes.Count is <2 or >12 || scenes.Any(s=>string.IsNullOrWhiteSpace(s) || s.Length>1600) ||
                 sequence.ShotSeconds is <2 or >10 || sequence.Local || sequence.ImageTool!=null || sequence.Combine!="single" ||
                 input.MediaKind!="video" || input.SourceAssetIds?.Count>0 || sequence.Variants!=1 ||
                 sequence.Exports.Any(e=>e.Seconds!=sequence.ShotSeconds*scenes.Count || e.Frame!=null || e.Start!=0 ||
                     e.Speed!=1 || e.Reverse || e.Loop || e.Format is not (null or "mp4" or "webm")))
-                return AgentWorkResult.Failure("Use two to six text shots with equal timing and a matching final export.");
+                return AgentWorkResult.Failure("Use two to twelve text shots with equal timing and a matching final export.");
             input=input with { Production=sequence with { LocalOnly=true },DurationSeconds=sequence.ShotSeconds };
         }
         bool localOnly = Settings.GetBoolean("localMediaOnly") || input.Production?.LocalOnly == true ||
@@ -176,7 +188,8 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             (!motion || support.TryGetProperty("videoMotion",out var enabled) && enabled.ValueKind == JsonValueKind.True) &&
             (input.Production?.Local == true || !localOnly ||
                 support.TryGetProperty("localProvider",out var local) && local.ValueKind == JsonValueKind.True));
-        var feature = input.Production is { FirstLast:true } or { GenerateAudio:true } ? "motionOperations" :
+        var feature = input.Production?.ContinuousShots == true ? "continuousOperations" :
+            input.Production is { FirstLast:true } or { GenerateAudio:true } ? "motionOperations" :
             input.Production?.Shots!=null ? "sequenceOperations" :
             imageTool is "inpaint" or "outpaint" or "replace-background" or "reference" ? "referenceOperations" : null;
         if (feature!=null)
@@ -197,6 +210,8 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         var provider = SelectProvider(candidates, operationTypeKey);
         if (provider is null && imageTool != null)
             return AgentWorkResult.Failure("Enable a local " + Describe(operationTypeKey) + " operation with AI image tools in Headquarters.");
+        if (provider is null && input.Technique is "voiceover" or "music" or "sfx")
+            return AgentWorkResult.Failure($"Enable a local [{input.Technique}] video workflow with synchronized audio.");
         if (provider is null && feature=="motionOperations")
             return AgentWorkResult.Failure("Enable a local video workflow supporting endpoint images or synchronized audio.");
         if (provider is null && input.Production?.Shots!=null)
@@ -251,11 +266,16 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             sourceAssetIds = imageTool=="inpaint" ? new[]{input.SourceAssetIds![0]} : input.SourceAssetIds is { Count: > 0 } ? input.SourceAssetIds : null
         }, Web);
 
-        await context.ReportProgressAsync(new { stage = "queueing", message = $"Queueing {Describe(operationTypeKey)}." }, cancellationToken);
+
         var matching = provider.Operations.Where(x => x.OperationTypeKey == operationTypeKey).ToArray();
         var selected = matching.SingleOrDefault(x => x.IsDefault) ?? (matching.Length == 1 ? matching[0] : null);
         if (matching.Length > 1 && selected == null)
             return AgentWorkResult.Failure("Ask the owner to select a default " + Describe(operationTypeKey) + " workflow.");
+        var estimateText = Estimate(provider,selected?.Id,input.Production,out var exceedsLimit);
+        if (exceedsLimit) return AgentWorkResult.Failure(estimateText);
+        estimate?.Invoke(estimateText);
+        if (estimateOnly) return AgentWorkResult.Success(new { estimate=estimateText });
+        await context.ReportProgressAsync(new { stage = "queueing", message = $"Queueing {Describe(operationTypeKey)}. {estimateText}" }, cancellationToken);
         var jobElement = await context.Platform.RequestMediaJobAsync(new RequestMediaJobRequest(
             input.WorkstreamId, input.WorkItemId, provider.InstallationId, operationTypeKey, mediaInput,
             JsonSerializer.SerializeToElement(new { operationConfigurationId = selected?.Id }, Web),
