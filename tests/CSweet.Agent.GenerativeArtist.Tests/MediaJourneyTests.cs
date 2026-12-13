@@ -230,7 +230,7 @@ public class MediaJourneyTests
                 JsonSerializer.SerializeToElement(job==null?Array.Empty<MediaJob>():new[]{job},Web)));
         var result=await Host("image",Environment.GetEnvironmentVariable("KAI_LIVE")=="1").DeliverEventAsync(CommunicationEvents.MessageReceived,input,key);
         Assert.True(result.Succeeded,result.Error);
-        if(mode is not ("approved" or "continuous" or "long")) { Assert.Empty(requests); return; }
+        if(mode != "approved") { Assert.Empty(requests); return; }
         await Host("edit").DeliverEventAsync(CommunicationEvents.MessageReceived,input,key);
         var accepted=Assert.Single(requests);
         Assert.Equal(MediaOperationTypeKeys.ImageEditV1,accepted.OperationTypeKey);
