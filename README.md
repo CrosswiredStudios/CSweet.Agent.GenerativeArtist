@@ -5,7 +5,7 @@ Creates AI-generated images and video from a brief using the company's connected
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `1.0.0` |
+| Agent version | `1.1.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
 | Specializations | `generative-media`, `image-generation`, `video-generation` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `work.execution.run` |
@@ -58,7 +58,15 @@ Message Kai directly to create a still or clip, revise a single attached image, 
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
 
-## Media production in 1.0.0
+## Creative tools in 1.1.0
+
+- Ask "Estimate only: create two variations of a sunset image." No render is submitted. Kai also includes estimates in chat acknowledgments when available. Headquarters supplies configured rates and durations or a recent median job time including the queue. Missing prices remain unknown. Mechanical edits have no provider render charge.
+- To reuse a character or product, approve its image and give it a searchable name or collection. In Media tools, browse your conversations and copy an approved reference into a draft. Sending the draft shares the copy. Both conversations require current access. Project assets cannot be copied this way. Use the comparison action to rank two options. Feedback drafts include editable review direction from the same collection and conversation.
+- Ask "Storyboard a continuous 12-second video in three shots about a paper plane." Check the shot list and send the supplied approval code. The standard H3 text-to-video workflow can use the previous shot's last frame as the next starting image. This helps continuity but cannot guarantee identity. Use 2 to 12 equal shots lasting 2 to 10 seconds each. The default operation limit is 6 renders. The owner can configure mediaPolicy.maxRenders up to 12.
+- For strict pose or depth control, attach one matching control map and request a pose map or depth map edit. Configure an image-edit operation named with [pose] or [depth] and a workflow trained for that input. Ordinary reference guidance cannot enforce a map.
+- For synchronized video audio, add audio:music, audio:sfx or audio:voiceover to the brief. Name separate local H3 operations with [music], [sfx] or [voiceover]. Use the H3 template with audio VAE support or a compatible CreateVideo graph with a connected audio source. Speech accuracy and sound quality depend on the workflow. These options produce video with audio, not separate audio stems.
+
+## Media production in 1.1.0
 
 Install Headquarters with the media.production.v1 catalog entry and FFmpeg and FFprobe on the worker PATH. Configure an editing operation even for a local edit. Headquarters checks access through that operation and skips the provider call for a mechanical transform. The reasoning model still handles conversation. Use a vision-capable model for review and smart cropping.
 
