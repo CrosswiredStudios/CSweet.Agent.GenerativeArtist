@@ -2,11 +2,11 @@
 
 This repository contains one standalone C-Sweet protocol-v2 agent. Its purpose is:
 
-> Creates AI-generated images and video from a brief using the company's connected generative media providers.
+> Kai Nakoa creates and edits images and videos through connected media providers and specializes in local ComfyUI workflows.
 
 ## Invariants
 
-- Keep `com.csweet.generative-artist` and version `1.2.0` synchronized between agent code,
+- Keep `com.csweet.generative-artist` and version `1.3.0` synchronized between agent code,
   `csweet-plugin.json`, tests, and releases.
 - The root manifest is the reviewed authority request. Keep `provides`, `requires`, events,
   configuration, credentials, web access, and UI contributions synchronized with implementation
@@ -29,7 +29,7 @@ Run from the repository root:
 
 ```powershell
 dotnet test
-dotnet run --project src/CSweet.Agent.GenerativeArtist -- --self-test
+dotnet run --project src/CSweet.Agent.GenerativeArtist.ComfyUI -- --self-test
 ```
 
 Any new capability, grant, event, configuration field, credential, or network rule requires a

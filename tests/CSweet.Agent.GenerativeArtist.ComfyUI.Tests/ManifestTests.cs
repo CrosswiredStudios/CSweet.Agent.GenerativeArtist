@@ -1,6 +1,6 @@
 using CSweet.Agent.SDK;
 
-namespace CSweet.Agent.GenerativeArtist.Tests;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI.Tests;
 
 public sealed class ManifestTests
 {
@@ -13,6 +13,9 @@ public sealed class ManifestTests
         var manifest = await AgentManifestLoader.LoadAsync(path, CancellationToken.None);
         var agent = new GenerativeArtistAgent();
 
+        Assert.Equal("com.csweet.generative-artist",manifest.Id);
+        Assert.Equal("CSweet.Agent.GenerativeArtist.ComfyUI",typeof(GenerativeArtistAgent).Assembly.GetName().Name);
+        Assert.Equal("src/CSweet.Agent.GenerativeArtist.ComfyUI/CSweet.Agent.GenerativeArtist.ComfyUI.csproj",manifest.Runtime.ProjectPath);
         Assert.Equal(agent.AgentId, manifest.Id);
         Assert.Equal(agent.Version, manifest.Version);
         Assert.Contains(GenerativeArtistAgent.CreateCapability, manifest.Capabilities);

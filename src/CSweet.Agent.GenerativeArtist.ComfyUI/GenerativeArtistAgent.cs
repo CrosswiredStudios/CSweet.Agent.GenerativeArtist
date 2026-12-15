@@ -2,10 +2,10 @@ using System.Text.Json;
 using CSweet.Agent.SDK;
 using CSweet.WorkManagement.Contracts;
 
-namespace CSweet.Agent.GenerativeArtist;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI;
 
 /// <summary>
-/// A generic artist that produces AI-generated images and video through the company's connected
+/// A ComfyUI specialist who produces AI-generated images and video through the company's connected
 /// generative media providers. It declares the core <c>artist</c> role, so it can fill an artist
 /// seat in any business, including a game studio's <c>game-artist</c> seat.
 /// </summary>
@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "1.2.0";
+    public const string AgentVersion = "1.3.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -28,7 +28,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         .LlmProvider("llmProviderId", "Reasoning service", required: true)
         .LlmModel("llmModel", "Reasoning model", "llmProviderId", required: true)
         .TextArea("brandGuidance", "Company brand guidance", description: "Approved colors, fonts, visual identity and exclusions.")
-        .TextArea("creativeProfiles", "Brand kits and export presets", description: "Optional JSON with company, project, product and campaign visual settings.")
+        .TextArea("creativeProfiles", "Visual profiles, brand kits and export presets", description: "Optional JSON for approved visual references, character, product, scene, style and brand settings.")
         .Number("maxOutputs", "Maximum outputs per request", minimum: 1, maximum: 4, step: 1, defaultValue: 4)
         .Boolean("localMediaOnly", "Use only local media generation")
         .Boolean("reviewOutputs", "Visually review direct chat outputs before delivery");
@@ -90,6 +90,27 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         }
         var profile = CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),input.WorkstreamId,input.Brief,input.Production);
         input = input with { Production = profile.Production };
+        if (profile.References.Length > 0)
+        {
+            if (input.MediaKind != ArtMediaKinds.Image || input.SourceAssetIds?.Count != profile.References.Length ||
+                input.Technique is not (null or "reference" or "character") || input.Production?.Local == true)
+                return AgentWorkResult.Failure("Use this profile with its complete ordered set of still images.");
+            if (origin?.ConversationId == null)
+            {
+                if (profile.References.Any(r=>r.Sha256 == null))
+                    return AgentWorkResult.Failure("Pin every profile SHA-256 and provide the matching project assets in order.");
+                for (int i=0;i<profile.References.Length;i++)
+                {
+                    var id=input.SourceAssetIds[i];
+                    var grant=await context.Platform.ReferenceMediaAssetAsync(new(id,input.WorkstreamId,"media.visual-review.v1"),cancellationToken);
+                    if (grant.AssetId!=id || grant.WorkstreamId!=input.WorkstreamId || grant.TypeKey!="media.visual-review.v1" ||
+                        grant.ExpiresAt<=DateTimeOffset.UtcNow || grant.ContentType is not ("image/png" or "image/jpeg" or "image/webp"))
+                        return AgentWorkResult.Failure("Check project access to the profile images.");
+                    profile.Verify(i,grant.Sha256);
+                }
+            }
+            input=input with { Technique="reference" };
+        }
         if (input.Production?.DelayMinutes is < 0 or > 1440)
             return AgentWorkResult.Failure("Choose a delay from 0 to 1440 minutes.");
         if (origin?.AssignmentWorkId != null && input.Production?.DelayMinutes > 0)
@@ -238,7 +259,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         var draft = prompt ?? (input.Production?.Local == true || (imageTool is "cutout" or "upscale2x" or "upscale4x") && input.SourceAssetIds?.Count == 1 ? PromptWriter.Fallback(input.Brief) : await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
             input.MediaKind, input.Brief, cancellationToken));
 
-        var brand = (Settings.GetString("brandGuidance")+" "+profile.Guidance).Trim();
+        var brand = (Settings.GetString("brandGuidance")+" "+profile.Guidance+" "+profile.OrderedGuidance).Trim();
         if (input.Production?.Local != true && (brand.Length > 0 || input.Production?.Style is { Length: > 0 }))
         {
             var guidance = string.Join(" ",new[] { brand, input.Production?.Style }.Where(s => !string.IsNullOrWhiteSpace(s)));

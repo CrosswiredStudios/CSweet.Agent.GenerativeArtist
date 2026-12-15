@@ -1,4 +1,4 @@
-namespace CSweet.Agent.GenerativeArtist.Tests;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI.Tests;
 
 public class CreativeProfileTests
 {

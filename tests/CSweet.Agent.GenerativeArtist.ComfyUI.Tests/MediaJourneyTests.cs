@@ -4,10 +4,10 @@ using CSweet.WorkManagement.Contracts;
 using Microsoft.Extensions.AI;
 using System.Text.Json;
 
-namespace CSweet.Agent.GenerativeArtist.Tests;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI.Tests;
 
 [Trait("Category", "AgentHarness")]
-public class MediaJourneyTests
+public partial class MediaJourneyTests
 {
     private readonly Guid chat = Guid.NewGuid(), message = Guid.NewGuid(), reference = Guid.NewGuid(),
         provider = Guid.NewGuid(), operation = Guid.NewGuid(), org = Guid.NewGuid(), asset = Guid.NewGuid();

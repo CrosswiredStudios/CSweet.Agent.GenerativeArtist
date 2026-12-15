@@ -1,7 +1,7 @@
 using CSweet.Agent.SDK;
 using Microsoft.Extensions.AI;
 
-namespace CSweet.Agent.GenerativeArtist;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI;
 
 /// <summary>The only judgment the model supplies: wording for the provider prompt.</summary>
 public sealed record PromptDraft(string Prompt, string? NegativePrompt);

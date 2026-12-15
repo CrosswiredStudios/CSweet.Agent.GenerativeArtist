@@ -1,7 +1,7 @@
 using CSweet.WorkManagement.Contracts;
 using System.Text.Json;
 
-namespace CSweet.Agent.GenerativeArtist;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI;
 
 public sealed partial class GenerativeArtistAgent
 {

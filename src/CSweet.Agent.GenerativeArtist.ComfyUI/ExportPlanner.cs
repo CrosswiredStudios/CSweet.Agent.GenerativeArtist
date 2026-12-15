@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace CSweet.Agent.GenerativeArtist;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI;
 
 /// <summary>Explicit measurements and references are taken only from the current instruction.</summary>
 internal static class ExportPlanner

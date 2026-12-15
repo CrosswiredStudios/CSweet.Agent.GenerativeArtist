@@ -2,7 +2,7 @@ using System.Text.Json;
 using CSweet.Agent.SDK;
 using CSweet.WorkManagement.Contracts;
 
-namespace CSweet.Agent.GenerativeArtist.Tests;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI.Tests;
 
 public sealed class GenerativeArtistAgentTests
 {

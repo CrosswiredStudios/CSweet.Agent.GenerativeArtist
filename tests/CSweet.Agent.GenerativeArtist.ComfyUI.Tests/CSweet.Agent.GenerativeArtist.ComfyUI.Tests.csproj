@@ -9,7 +9,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\CSweet.Agent.GenerativeArtist\CSweet.Agent.GenerativeArtist.csproj" />
+    <ProjectReference Include="..\..\src\CSweet.Agent.GenerativeArtist.ComfyUI\CSweet.Agent.GenerativeArtist.ComfyUI.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

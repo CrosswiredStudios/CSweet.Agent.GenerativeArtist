@@ -1,16 +1,30 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace CSweet.Agent.GenerativeArtist;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI;
 
 /// <summary>Owner-authored creative defaults. No provider IDs, asset IDs, credentials or grants.</summary>
 internal sealed record BrandKit(string? Guidance = null, string? Color = null, string? Font = null,
     string? Watermark = null, Dictionary<string, MediaExport[]>? Presets = null,
-    string[]? Palette = null, string[]? Exclusions = null);
+    string[]? Palette = null, string[]? Exclusions = null,
+    VisualReference[]? References = null, int Revision = 1);
+
+internal sealed record VisualReference(string Name, string Role, string? Sha256 = null);
+
+internal sealed record CreativeDirection(string Guidance, MediaProduction? Production, VisualReference[] References)
+{
+    // The position in this list is also the provider input position. Never take an index from inference.
+    internal string OrderedGuidance => string.Join(" ",References.Select((r,i) => $"Picture {i+1} supplies {r.Role}."));
+    internal void Verify(int index, string? hash)
+    {
+        if (References[index].Sha256 is { } expected && !string.Equals(hash,expected,StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("A reference has changed. Check the approved profile version before rendering.");
+    }
+}
 
 internal static class CreativeProfiles
 {
-    internal static (string Guidance,MediaProduction? Production) Apply(string json, Guid project,
+    internal static CreativeDirection Apply(string json, Guid project,
         string brief, MediaProduction? production)
     {
         if (production != null && (production.Exports == null || production.Exports.Any(e=>e==null)))
@@ -66,10 +80,35 @@ internal static class CreativeProfiles
                 throw new ArgumentException("Choose a configured character or describe the subject.");
             if (!keys.Contains(key)) keys.Add(key);
         }
+        foreach (Match visual in Regex.Matches(brief,@"(?i)\bvisual\s*:\s*([a-z0-9_-]+)"))
+        {
+            var key="visual:"+visual.Groups[1].Value.ToLowerInvariant();
+            if (!profiles.ContainsKey(key)) throw new ArgumentException("Choose a configured visual profile.");
+            if (!keys.Contains(key)) keys.Add(key);
+        }
+        var references = new List<VisualReference>();
         string? font=null,color=null,watermark=null;
         foreach (var key in keys)
         {
             if (!profiles.TryGetValue(key,out var kit)) continue;
+            if (kit.References != null || key.StartsWith("visual:",StringComparison.Ordinal))
+            {
+                if (kit.Revision < 1 || kit.References is not { Length: >=1 and <=4 } ||
+                    !(key.StartsWith("visual:") || key.StartsWith("character:") || key.StartsWith("product:")))
+                    throw new ArgumentException("Use one to four named images and a positive revision in a visual, character or product profile.");
+                foreach (var reference in kit.References)
+                {
+                    if (reference == null || string.IsNullOrWhiteSpace(reference.Name) || reference.Name.Length>128 ||
+                        reference.Name.Any(char.IsControl) || reference.Name.Trim()!=reference.Name ||
+                        reference.Role is not ("identity" or "outfit" or "product" or "environment" or "style" or "composition" or "lighting" or "pose") ||
+                        reference.Sha256 != null && !Regex.IsMatch(reference.Sha256,@"\A[0-9A-Fa-f]{64}\z"))
+                        throw new ArgumentException("Check the visual profile's reference names, roles and optional SHA-256 hashes.");
+                    if (references.Count>=4 || references.Any(r => string.Equals(r.Name,reference.Name,StringComparison.OrdinalIgnoreCase)))
+                        throw new ArgumentException("Choose up to four distinct visual references across all selected profiles.");
+                    references.Add(reference);
+                }
+                guidance.Add($"Visual profile {key} revision {kit.Revision}. Preserve the selected reference features across scenes.");
+            }
             if (!string.IsNullOrWhiteSpace(kit.Guidance)) guidance.Add(kit.Guidance);
             if (kit.Palette is { } palette)
             {
@@ -114,6 +153,6 @@ internal static class CreativeProfiles
             }).ToArray();
             production=production with { Exports=list };
         }
-        return (string.Join(" ",guidance),production);
+        return new(string.Join(" ",guidance),production,references.ToArray());
     }
 }

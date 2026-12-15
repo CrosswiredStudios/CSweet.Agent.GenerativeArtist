@@ -1,5 +1,5 @@
 using System.Text.Json;
-using CSweet.Agent.GenerativeArtist;
+using CSweet.Agent.GenerativeArtist.ComfyUI;
 using CSweet.Agent.SDK;
 using CSweet.WorkManagement.Contracts;
 using Microsoft.Extensions.Hosting;

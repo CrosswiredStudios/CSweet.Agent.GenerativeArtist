@@ -11,20 +11,21 @@
     "specializationKeys": [
       "generative-media",
       "image-generation",
-      "video-generation"
+      "video-generation",
+      "comfyui"
     ],
     "requiresProject": false
   },
   "id": "com.csweet.generative-artist",
   "name": "Kai Nakoa",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
   },
   "runtime": {
     "type": "dotnet-project",
-    "projectPath": "src/CSweet.Agent.GenerativeArtist/CSweet.Agent.GenerativeArtist.csproj",
+    "projectPath": "src/CSweet.Agent.GenerativeArtist.ComfyUI/CSweet.Agent.GenerativeArtist.ComfyUI.csproj",
     "targetFramework": "net10.0",
     "defaultActivationMode": "OnDemand",
     "defaultTickFrequencySeconds": 300,
@@ -892,7 +893,7 @@
     },
     {
       "key": "creativeProfiles",
-      "label": "Brand kits and export presets",
+      "label": "Visual profiles, brand kits and export presets",
       "type": "textarea",
       "required": false
     }
@@ -904,21 +905,22 @@
   },
   "ui": [],
   "catalog": {
-    "summary": "Creates AI-generated images and video from a brief using your connected generative media providers.",
-    "longDescription": "The Generative Artist turns a brief into AI-generated images and short videos through the providers connected under Settings > Generative media, such as a local ComfyUI. It fills an artist seat on any team, including a game studio's artist role. Every output is labeled as AI-generated, with the provider, operation and prompt recorded so people working alongside it always know what was machine-made.",
-    "imageUrl": "https://raw.githubusercontent.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist/main/assets/branding/portrait-v1.jpg",
-    "companyLogoUrl": "https://raw.githubusercontent.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist/main/assets/branding/csweet-icon.svg",
+    "summary": "Creates and edits images and videos with ComfyUI, approved visual references and reusable character, product and scene profiles.",
+    "longDescription": "Kai specializes in ComfyUI. He uses approved visual profiles for recurring subjects and directs multi-reference image edits through the connected local workflow. It fills an artist seat on any team, including a game studio's artist role. Every output is labeled as AI-generated, with the provider, operation and prompt recorded so people working alongside it always know what was machine-made.",
+    "imageUrl": "https://raw.githubusercontent.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist.ComfyUI/main/assets/branding/portrait-v1.jpg",
+    "companyLogoUrl": "https://raw.githubusercontent.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist.ComfyUI/main/assets/branding/csweet-icon.svg",
     "accentColor": "#7C8B2F",
     "category": "Creative",
     "role": {
       "key": "artist",
-      "name": "Generative Artist"
+      "name": "Generative Artist — ComfyUI Specialist"
     },
     "license": {
       "spdxId": "MIT"
     },
     "iconUrls": [],
     "roleAliases": [
+      "Generative Artist",
       "AI Artist",
       "Generative Media Artist"
     ],
@@ -930,6 +932,6 @@
       "concept art",
       "marketing visuals"
     ],
-    "documentationUrl": "https://github.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist#readme"
+    "documentationUrl": "https://github.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist.ComfyUI#readme"
   }
 }

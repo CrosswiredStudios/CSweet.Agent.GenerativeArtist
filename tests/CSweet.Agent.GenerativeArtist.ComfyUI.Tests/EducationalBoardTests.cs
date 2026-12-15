@@ -3,7 +3,7 @@ using CSweet.Agent.SDK;
 using CSweet.Agent.Testing;
 using Xunit;
 
-namespace CSweet.Agent.GenerativeArtist.Tests;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI.Tests;
 
 [Trait("Category","AgentHarness")]
 public sealed class EducationalBoardTests

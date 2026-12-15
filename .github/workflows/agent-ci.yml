@@ -34,17 +34,17 @@ jobs:
           $manifest = Get-Content csweet-plugin.json -Raw | ConvertFrom-Json
           $version = [string]$manifest.version
           if ([string]::IsNullOrWhiteSpace($version)) { throw "csweet-plugin.json has no version." }
-          $project = [xml](Get-Content src/CSweet.Agent.GenerativeArtist/CSweet.Agent.GenerativeArtist.csproj)
+          $project = [xml](Get-Content src/CSweet.Agent.GenerativeArtist.ComfyUI/CSweet.Agent.GenerativeArtist.ComfyUI.csproj)
           $projectVersion = [string]($project.Project.PropertyGroup | Where-Object Version | Select-Object -First 1).Version
           if ($projectVersion -ne $version) { throw "csproj version $projectVersion does not match manifest version $version." }
-          $agent = Get-Content src/CSweet.Agent.GenerativeArtist/GenerativeArtistAgent.cs -Raw
+          $agent = Get-Content src/CSweet.Agent.GenerativeArtist.ComfyUI/GenerativeArtistAgent.cs -Raw
           if ($agent -notmatch "AgentVersion = `"$([regex]::Escape($version))`"") { throw "GenerativeArtistAgent.AgentVersion does not match manifest version $version." }
           if (-not (Test-Path "releases/$version.md")) { throw "Missing releases/$version.md for version $version." }
           $heading = (Get-Content "releases/$version.md" -TotalCount 1).Trim()
           if ($heading -ne "# $version") { throw "releases/$version.md heading '$heading' does not match version $version." }
       - name: Restore
-        run: dotnet restore CSweet.Agent.GenerativeArtist.slnx
+        run: dotnet restore CSweet.Agent.GenerativeArtist.ComfyUI.slnx
       - name: Test
-        run: dotnet test CSweet.Agent.GenerativeArtist.slnx -c Release --no-restore
+        run: dotnet test CSweet.Agent.GenerativeArtist.ComfyUI.slnx -c Release --no-restore
       - name: Self-test
-        run: dotnet run --project src/CSweet.Agent.GenerativeArtist -c Release --no-restore -- --self-test
+        run: dotnet run --project src/CSweet.Agent.GenerativeArtist.ComfyUI -c Release --no-restore -- --self-test

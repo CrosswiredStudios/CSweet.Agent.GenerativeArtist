@@ -1,4 +1,4 @@
-namespace CSweet.Agent.GenerativeArtist;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI;
 
 /// <summary>The kind of media a request asks for. Code maps it to a platform operation type key.</summary>
 public static class ArtMediaKinds

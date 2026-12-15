@@ -1,4 +1,4 @@
-namespace CSweet.Agent.GenerativeArtist;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI;
 
 /// <summary>Declarative finishing instructions. Never accepts paths, filter expressions or executable commands.</summary>
 public sealed record MediaExport(int? Width = null, int? Height = null, string Fit = "cover",

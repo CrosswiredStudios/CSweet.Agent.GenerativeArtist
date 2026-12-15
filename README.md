@@ -1,13 +1,13 @@
-# Generative Artist
+# Generative Artist — ComfyUI Specialist
 
-Creates AI-generated images and video from a brief using the company's connected generative media providers.
+Kai Nakoa creates and edits images and videos through connected media providers and specializes in local ComfyUI workflows.
 
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `1.2.0` |
+| Agent version | `1.3.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
-| Specializations | `generative-media`, `image-generation`, `video-generation` |
+| Specializations | `generative-media`, `image-generation`, `video-generation`, `comfyui` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `generative-art.storyboard.v1`, `work.execution.run` |
 | Requires a project | No |
 | Default activation | `OnDemand` |
@@ -16,8 +16,7 @@ Creates AI-generated images and video from a brief using the company's connected
 
 ## What it does
 
-The Generative Artist is a generic, hireable artist for any business. It takes a brief, writes a
-prompt for the connected provider, queues the generation, and reports the result. Kai can also transform retained or uploaded media locally. Results include an AI disclosure. Structured creation returns provider, operation, prompt and agent version.
+Kai takes a brief, writes a prompt for the connected provider, queues the generation, and reports the result. Kai can also transform retained or uploaded media locally. Results include an AI disclosure. Structured creation returns provider, operation, prompt and agent version.
 
 - `generative-art.create.v1` queues an image or video for a project. Supplying `sourceAssetIds`
   turns the request into an edit. Returns the job ID, the prompt used, and the disclosure.
@@ -58,7 +57,7 @@ Message Kai directly to create a still or clip, revise a single attached image, 
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
 
-## Media production in 1.2.0
+## Media production in 1.3.0
 
 Install Headquarters with the media.production.v1 catalog entry and FFmpeg and FFprobe on the worker PATH. Configure an editing operation even for a local edit. Headquarters checks access through that operation and skips the provider call for a mechanical transform. The reasoning model still handles conversation. Use a vision-capable model for review and smart cropping.
 
@@ -75,9 +74,37 @@ Choose a direction with a profile keyword. Include the preset when you also want
 
 The owner can add guidance under profile:game or any other built-in profile in creativeProfiles, including presets that override the defaults. For a recurring original character, a kit like `{"character:pip":{"guidance":"Pip wears a red hat","palette":["FF0000"],"exclusions":["stripes"]}}` supplies guidance for character:pip. Use up to eight hex colors and twelve brief exclusions per kit. These cues influence the prompt. Check the final colors, subject consistency and any virtual staging before publication. Only include descriptions appropriate for the whole installation. Named image references still require approval and chat access.
 
+### Reusable visual profiles
+
+Connect a local ComfyUI H3 Image edit workflow in Headquarters. The operation must advertise reference editing. Use the media library to give the product image the name Kettle and the scene image the name Coast, and approve both. Keep both images in the same conversation.
+
+In Kai's installation settings, merge this entry into **Visual profiles, brand kits and export presets** (`creativeProfiles`). Keep the existing entries.
+
+```json
+{
+  "visual:harbor": {
+    "revision": 3,
+    "guidance": "Keep the red ceramic glaze and the white coastal lighthouse.",
+    "palette": ["C52520"],
+    "exclusions": ["lettering"],
+    "references": [
+      { "name": "Kettle", "role": "product" },
+      { "name": "Coast", "role": "environment" }
+    ]
+  }
+}
+```
+
+Ask "Create a 1024x576 image of the teapot on a stone ledge at dawn. visual:harbor". Reuse the selector in another brief to keep the same creative direction. Each picture has a fixed position. Supported roles are `identity`, `outfit`, `product`, `environment`, `style`, `composition`, `lighting` and `pose`. These are visual cues. Inspect fine details such as pattern placement, lettering and geometry before publication.
+
+- Use lowercase keys such as `visual:harbor`, `character:pip` or `product:kettle`. A visual profile needs references. A character also needs guidance. Combine at most four distinct references. The revision defaults to 1. Increase it when changing the recipe.
+- To lock an image, add `sha256` with the 64 hexadecimal digits of the original file hash to its reference. In PowerShell, use `(Get-FileHash -Algorithm SHA256 -LiteralPath ./kettle.png).Hash`. Without a pin, the current approved image of that name is used. Each request checks access again.
+- For direct attachments, pin every hash and attach all files in profile order. For structured project work, include the selector in the brief and supply `sourceAssetIds` in that same order. Every file needs a pin and a current project grant. Profiles store no credentials or access grants.
+- If the local workflow or a reference is missing, restore the operation or check the approval, chat and hashes. Kai will not silently switch to text generation. To animate the result, send a separate request using the finished still.
+
 ### Storyboard and video direction
 
-Ask "Storyboard a 6-second film in two shots about a yellow paper plane." Kai drafts a shot list without generating media. The original requester can approve the latest proposal in the same chat by sending its displayed approval phrase. The code checks authorship, contents and requester against retained messages. Editing a proposal requires a fresh request. Choose two to six shots at two to ten seconds each. With no duration Kai plans five seconds per shot. A connected seeded text-to-video operation must support variable duration. The continuous export uses straight cuts. Describe recurring subjects in every shot for continuity.
+Ask "Storyboard a 6-second film in two shots about a yellow paper plane." Kai drafts a shot list without generating media. The original requester can approve the latest proposal in the same chat by sending its displayed approval phrase. The code checks authorship, contents and requester against retained messages. Editing a proposal requires a fresh request. Choose two to twelve shots at two to ten seconds each. With no duration Kai plans five seconds per shot. A connected seeded text-to-video operation must support variable duration. The continuous export uses straight cuts. Describe recurring subjects in every shot for continuity.
 
 For structured video calls supply a production object with shots (two to six visual prompts), shotSeconds and exports with matching total seconds. Direct structured generation uses the caller's existing media authority. The interactive approval flow applies to chat storyboards.
 
@@ -151,7 +178,7 @@ See MediaExport for the allowed fields. Local combinations are single, grid, ove
 | Key | Behavior |
 | --- | --- |
 | brandGuidance | Add visual direction to generation prompts. |
-| creativeProfiles | JSON with enterprise, company, project, product and campaign guidance, typography, watermark text and named export presets. |
+| creativeProfiles | JSON with visual references, character, enterprise, company, project, product and campaign guidance, typography, watermark text and named export presets. |
 | maxOutputs | Cap variations times export sizes from one through four. |
 | localMediaOnly | Restrict media rendering to local ComfyUI. Configure reasoning and vision separately. |
 | reviewOutputs | Review direct chat results with authorized media references. Drafts skip review. |
@@ -170,7 +197,7 @@ Worker limits include 8192 pixels per edge, 16 megapixels, even video dimensions
 
 ```powershell
 dotnet test
-dotnet run --project src/CSweet.Agent.GenerativeArtist -- --self-test
+dotnet run --project src/CSweet.Agent.GenerativeArtist.ComfyUI -- --self-test
 ```
 
 The tests and self-test run in memory without C-Sweet credentials. They need `CSweet.Agent.SDK`

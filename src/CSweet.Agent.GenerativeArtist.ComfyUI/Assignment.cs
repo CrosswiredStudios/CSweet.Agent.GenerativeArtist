@@ -2,7 +2,7 @@ using CSweet.Agent.SDK;
 using CSweet.WorkManagement.Contracts;
 using System.Text.Json;
 
-namespace CSweet.Agent.GenerativeArtist;
+namespace CSweet.Agent.GenerativeArtist.ComfyUI;
 
 public sealed partial class GenerativeArtistAgent
 {
@@ -49,6 +49,8 @@ public sealed partial class GenerativeArtistAgent
                     return Block("Check access to the source files, their size and the configured vision model.");
                 }
             }
+            if (choice.Action == "image" && CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),a.WorkstreamId,brief,null).References.Length>0)
+                choice=choice with { Action="edit", Technique="reference" };
             var edit = choice.Action is "edit" or "animate" or "finish";
             if (edit && source.Length == 0) return Block("Provide source media with the task.");
             var video = a.Evidence.Any(e => e.Kind == "media-asset" && e.ContentType?.StartsWith("video/") == true);
