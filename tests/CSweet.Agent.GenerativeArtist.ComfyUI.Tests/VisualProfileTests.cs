@@ -16,9 +16,9 @@ public partial class MediaJourneyTests
                 new { name="Coast", role="environment", sha256=CoastHash } } }
     });
 
-    private async Task<AgentTestHost> WithProfiles(string config, bool live=false)
+    private async Task<AgentTestHost> WithProfiles(string config, bool live=false, AgentTestHost? configured=null)
     {
-        var host=Host("image",live);
+        var host=configured ?? Host("image",live);
         var applied=await host.ApplyConfigurationAsync(new(Guid.Parse("00000000-0000-0000-0000-000000000001"),"1",
             new Dictionary<string,JsonElement>{
                 ["llmProviderId"]=JsonSerializer.SerializeToElement(provider),

@@ -18,7 +18,7 @@
   },
   "id": "com.csweet.generative-artist",
   "name": "Kai Nakoa",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -146,9 +146,10 @@
                 "type": "boolean"
               },
               "imageTool": {
-                "enum": ["cutout","upscale2x","upscale4x","inpaint","outpaint","replace-background","reference",null]
+                "enum": ["cutout","upscale2x","upscale4x","inpaint","outpaint","replace-background","reference","character-swap",null]
               },
               "firstLast": {"type":"boolean"},
+              "referenceVideo": {"type":"boolean"},
               "generateAudio": {"type":"boolean"},
               "shots": { "type": ["array","null"], "minItems": 2, "maxItems": 6, "items":{"type":"string","maxLength":1600} },
               "shotSeconds": { "type":"integer","minimum":2,"maximum":10 },
@@ -203,7 +204,7 @@
               "string",
               "null"
             ],
-            "description": "Technique for a supported local editing operation or an enabled tagged workflow."
+            "description": "Use character-swap with a scene and identity still in order, or reference-video with one to four ordered reference stills. Other local editing techniques and tagged workflows are supported."
           }
         },
         "required": [
@@ -905,8 +906,8 @@
   },
   "ui": [],
   "catalog": {
-    "summary": "Creates and edits images and videos with ComfyUI, approved visual references and reusable character, product and scene profiles.",
-    "longDescription": "Kai specializes in ComfyUI. He uses approved visual profiles for recurring subjects and directs multi-reference image edits through the connected local workflow. It fills an artist seat on any team, including a game studio's artist role. Every output is labeled as AI-generated, with the provider, operation and prompt recorded so people working alongside it always know what was machine-made.",
+    "summary": "Creates and edits ComfyUI images and videos, replaces characters and directs reference-conditioned video with reusable visual profiles.",
+    "longDescription": "Kai specializes in ComfyUI. He can replace a character in a scene and use up to four approved reference images to direct a new video through local H3 workflows. It fills an artist seat on any team, including a game studio's artist role. Every output is labeled as AI-generated, with the provider, operation and prompt recorded so people working alongside it always know what was machine-made.",
     "imageUrl": "https://raw.githubusercontent.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist.ComfyUI/main/assets/branding/portrait-v1.jpg",
     "companyLogoUrl": "https://raw.githubusercontent.com/CrosswiredStudios/CSweet.Agent.GenerativeArtist.ComfyUI/main/assets/branding/csweet-icon.svg",
     "accentColor": "#7C8B2F",
@@ -929,6 +930,8 @@
       "video generation",
       "generative ai",
       "comfyui",
+      "character replacement",
+      "reference video",
       "concept art",
       "marketing visuals"
     ],

@@ -13,7 +13,7 @@ public sealed partial class GenerativeArtistAgent
     internal Func<IChatClient>? TestModel { get; init; }
     private sealed record Intent(string Action, string? Prompt, string? NegativePrompt, string? Reply, string? Technique = null);
     internal static readonly string[] Techniques = ["inpaint", "outpaint", "remove-background", "replace-background",
-        "pose", "depth", "sketch", "character", "tile", "sprites", "transparent", "reference", "first-last",
+        "pose", "depth", "sketch", "character", "tile", "sprites", "transparent", "reference", "character-swap", "reference-video", "first-last",
         "voiceover", "music", "sfx", "extend", "restyle", "stabilize", "tracking", "captions", "narration", "soundtrack", "storyboard", "multi-shot", "upscale"];
     private const string Intake = """
         You are Kai Nakoa, a generative artist specializing in ComfyUI. A visual:slug is a saved
@@ -33,7 +33,7 @@ public sealed partial class GenerativeArtistAgent
         Describe only the continuation starting from the final frame. Distinguish extension from looping.
         For normal generation or local edits leave technique empty. For specialized generation only, choose
         a technique from inpaint, outpaint, remove-background, replace-background, pose, depth, sketch, character,
-        tile, sprites, transparent, reference, first-last, extend, restyle, stabilize, tracking, captions, narration,
+        tile, sprites, transparent, reference, character-swap, reference-video, first-last, extend, restyle, stabilize, tracking, captions, narration,
         soundtrack, voiceover, music, sfx, storyboard, multi-shot, upscale. Select upscale only for explicit AI super-resolution.
         For an existing still use edit with remove-background for a transparent cutout, or edit
         with upscale for AI enlargement. Preserve the original subject. For NEW artwork on a
@@ -54,6 +54,15 @@ public sealed partial class GenerativeArtistAgent
         Input references can include video for finish. Never promise unconfigured tools or visual inspection.
         Local stabilization and a crop following a moving subject in one existing video use finish,
         with technique stabilize or tracking respectively. Use tracking only for a moving crop.
+        To replace or swap a character in a still, use edit and character-swap. The first image
+        is the scene, the second is the replacement identity. Ask for clarification if the target
+        or ordering is ambiguous. Preserve the composition, pose and all unrelated subjects.
+        Do not infer how a character interacts with a prop. A bicycle alone does not imply riding it.
+        To make a new video guided by reference images or a saved visual profile, use animate
+        and reference-video. Describe the action and camera, without inventing picture tags.
+        A NEW video guided by both pictures is still reference-video. Choose first-last only
+        when the requester wants endpoint frames. Never omit the technique for guiding stills.
+        Animating a still as the first frame uses animate with no technique.
         Animate between two supplied endpoint images with first-last. For a new video with generated
         music or environmental audio choose video with soundtrack, for spoken words choose narration.
         For dedicated audio workflows use voiceover for a narrated video, music for a musical score
@@ -99,7 +108,15 @@ public sealed partial class GenerativeArtistAgent
                 if (x.Action is not ("image" or "video" or "edit" or "animate" or "finish"))
                     throw new AgentModelJsonException("Choose a supported action and provide a short reply for clarification.");
                 if (x.Technique is "stabilize" or "tracking") x = x with { Action="finish" };
-                if (x.Technique is "inpaint" or "outpaint" or "replace-background")
+                // A new guided clip still needs its inputs. Do not lose them when intake returns
+                // "video" or mistakes a negative endpoint instruction for a first/last transition.
+                if (x.Action is "video" or "animate" or "edit" &&
+                    x.Technique is null or "reference" or "first-last" or "character" &&
+                    Regex.IsMatch(request,@"(?i)\b(?:reference[- ](?:to[- ])?video|video\s+(?:guided|conditioned)\s+by\s+(?:both\s+|the\s+|these\s+|my\s+)?reference (?:images?|pictures?|stills?))\b") &&
+                    !Regex.IsMatch(request,@"(?i)\b(?:do not|don't|without|no)\s+(?:use\s+)?(?:a\s+)?reference\b"))
+                    x=x with { Technique="reference-video" };
+                if (x.Technique=="reference-video") x=x with { Action="animate" };
+                if (x.Technique is "inpaint" or "outpaint" or "replace-background" or "character-swap")
                     x=x with { Action="edit" };
                 if (x.Technique is "upscale" or "remove-background" || x.Technique == "transparent" && x.Action is "finish" or "edit")
                     x = x with { Action="edit", Technique=x.Technique == "transparent" ? "remove-background" : x.Technique };
@@ -205,24 +222,28 @@ public sealed partial class GenerativeArtistAgent
                 if (hasProfile) return "Create a still image with this visual profile first. Request a storyboard separately.";
                 return await StoryboardAsync(context,retained,earlier,ct);
             }
+            // A scene may accompany one approved identity. Only the identity is an approved lookup.
+            bool sceneWithIdentity = attached.Length==1 && visual.References is [{ Role:"identity" }] &&
+                (visual.References[0].Sha256==null || !string.Equals(attached[0].Sha256,visual.References[0].Sha256,StringComparison.OrdinalIgnoreCase));
             if (hasProfile)
             {
                 if (names.Length != 0) return "Use either a saved visual profile or named references.";
-                if (attached.Length == 0) names = visual.References.Select(r=>r.Name).ToArray();
+                if (attached.Length == 0 || sceneWithIdentity) names = visual.References.Select(r=>r.Name).ToArray();
                 else if (attached.Length != visual.References.Length || visual.References.Any(r=>r.Sha256==null))
                     return "To use attached profile images, pin each SHA-256 in the profile and attach all images in profile order.";
             }
             if (names.Length != 0)
             {
-                if (attached.Length != 0) return "Choose either named references or attachments in this message.";
+                if (attached.Length != 0 && !sceneWithIdentity) return "Choose either named references or attachments in this message.";
                 var records = await context.Platform.ReadMediaJobsAsync(new(),ct);
-                attached = ResolveNamedImages(names, records, chat, messages.Where(m=>m.ChatId == chat && m.Sequence < sequence));
+                var named = ResolveNamedImages(names, records, chat, messages.Where(m=>m.ChatId == chat && m.Sequence < sequence));
+                attached = [..attached, ..named];
             }
             if (hasProfile)
             {
                 if (attached.Any(a=>!IsImage(a)) || attached.Select(a=>a.MediaAssetId).Distinct().Count()!=attached.Length)
                     return "Each profile reference must be a different accessible still image.";
-                for (int i=0;i<attached.Length;i++) visual.Verify(i,attached[i].Sha256);
+                for (int i=0;i<visual.References.Length;i++) visual.Verify(i,attached[i+(sceneWithIdentity?1:0)].Sha256);
             }
             var groups = earlier.Where(m => m.Attachments.Any(IsMedia))
                 .Select(m => m.Attachments.Where(IsMedia).ToArray()).ToArray();
@@ -230,14 +251,9 @@ public sealed partial class GenerativeArtistAgent
                 { text = m.Content[..Math.Min(600, m.Content.Length)], images = m.Attachments.Count(IsImage),
                   videos = m.Attachments.Count(IsVideo) }), attached.Length > 0, groups.Length > 0, ct);
             if (choice.Action is "reply" or "clarify") return choice.Reply!;
-            if (hasProfile && choice.Action != "review")
-            {
-                if (choice.Action is not ("image" or "edit") ||
-                    choice.Technique is not (null or "reference" or "character" or "sketch"))
-                    return "Use a visual profile for a still image first. Request animation, masks or strict controls separately.";
-                choice = choice with { Action="edit", Technique="reference" };
-            }
-            // Preserve the explicit canvas tool even when intake proposes a generic edit.
+            if (sceneWithIdentity && choice.Technique!="character-swap")
+                return "Use the attached scene with a character replacement, or send the profile without attachments.";
+            choice=DirectReferences(choice,hasProfile);
             if (choice.Action != "review" && Regex.IsMatch(current, @"(?i)^\s*(?:please\s+)?outpaint\b"))
                 choice=choice with { Action="edit", Technique="outpaint" };
             else if (choice.Action is "image" or "edit" && Regex.IsMatch(current,@"(?i)\b(?:strict pose|pose map|depth map|controlnet)\b"))
@@ -301,6 +317,8 @@ public sealed partial class GenerativeArtistAgent
                 primary = source[0];
                 videoInput = IsVideo(primary);
                 if (choice.Action != "finish" && choice.Technique == null && source.Any(x => !IsImage(x))) return "Please provide still images for this workflow.";
+                if (choice.Technique is "character-swap" or "reference-video" && source.Any(x=>!IsImage(x)))
+                    return "Use still images for character replacement and reference video.";
                 ids = source.Select(x => x.MediaAssetId!.Value).ToArray();
             }
             var request = BuildRequest(choice, current, project, project == Guid.Empty ? null :
@@ -320,7 +338,7 @@ public sealed partial class GenerativeArtistAgent
                 key, new(choice.Prompt!, choice.NegativePrompt), follow,
                 follow && primary != null ? new AgentMediaReferenceContent(primary.Id,primary.MessageId,chat,
                     "attachment",primary.ContentType,primary.SizeBytes,primary.Sha256) : null,
-                    names.Length > 0 ? ids : null, value => pricing = value, quote.Success);
+                    sceneWithIdentity ? ids?.Skip(1).ToArray() : names.Length > 0 ? ids : null, value => pricing = value, quote.Success);
             if (quote.Success) return result.Succeeded ? pricing + " No job submitted." : result.Error ?? "Estimate unavailable.";
             var exportPlan = CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),project,current,request.Production).Production!;
             var sizes = string.Join(", ", exportPlan.Exports.Where(e => e.Width.HasValue).Select(e => $"{e.Width} x {e.Height}"));
@@ -331,7 +349,9 @@ public sealed partial class GenerativeArtistAgent
                 ? " I will resize the render to the requested dimensions." : "";
             var delay = exportPlan.DelayMinutes>0 ? $" Scheduled to start in {exportPlan.DelayMinutes} minutes." : "";
             if (request.Technique=="first-last" && ids?.Length!=2) return "Select a first and a last frame.";
-            var direction = request.Technique=="reference" ? " I'll use visual references. Exact identity and pose can vary." : "";
+            var direction = request.Technique=="character-swap" ? " I'll keep the first scene and use the second character." :
+                request.Technique=="reference-video" ? " I'll use the images as visual guides. The opening frame can vary." :
+                request.Technique=="reference" ? " I'll use visual references. Exact identity and pose can vary." : "";
             var motion = follow ? " I'll reframe using six sampled positions." : "";
             return result.Succeeded ? $"I queued your {request.MediaKind}{sizing}.{delay}{resample}{motion}{direction} {pricing} I'll post the result here when it is ready."
                 : result.Error ?? "I couldn't queue this request.";
@@ -374,11 +394,21 @@ public sealed partial class GenerativeArtistAgent
     private static bool IsVideo(CommunicationAttachment a) => a.ContentType is "video/mp4" or "video/webm" or "image/gif";
     private static bool IsMedia(CommunicationAttachment a) => IsImage(a) || IsVideo(a);
 
+    private static Intent DirectReferences(Intent choice, bool hasProfile)
+    {
+        if (!hasProfile || choice.Action=="review" || choice.Technique=="character-swap") return choice;
+        if (choice.Action is "video" or "animate" && choice.Technique is null or "reference" or "reference-video" or "character")
+            return choice with { Action="animate", Technique="reference-video" };
+        if (choice.Action is "image" or "edit" && choice.Technique is null or "reference" or "character" or "sketch")
+            return choice with { Action="edit", Technique="reference" };
+        throw new ArgumentException("Use the profile for a still, a character swap or a reference video. Request other controls separately.");
+    }
+
     private static CreateArtRequest BuildRequest(Intent choice, string text, Guid project, Guid? item, Guid[]? sources,
         bool sourceVideo = false)
     {
         bool extend = choice.Technique == "extend";
-        if (IsImageTool(choice.Technique) && sourceVideo)
+        if ((IsImageTool(choice.Technique) || choice.Technique=="reference-video") && sourceVideo)
             throw new ArgumentException("Choose one still image for this operation.");
         var timedCaption = choice.Action=="finish" && sourceVideo && Regex.IsMatch(text,@"(?i)\b(caption|subtitle)\s+\d");
         var request = ExportPlanner.Build(extend ? "animate" : choice.Action, choice.Prompt!, timedCaption ? "Export as mp4" : text, project, item, sources, sourceVideo,

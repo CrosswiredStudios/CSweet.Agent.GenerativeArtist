@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "1.3.0";
+    public const string AgentVersion = "1.4.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -68,7 +68,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     private async Task<AgentWorkResult> CreateAsync(
         AgentCapabilityRequest work, CreateArtRequest? input, AgentRuntimeContext context, CancellationToken cancellationToken,
         MediaJobOrigin? origin = null, string? key = null, PromptDraft? prompt = null,
-        bool follow = false, AgentMediaReferenceContent? video = null, Guid[]? approved = null, Action<string>? estimate = null, bool estimateOnly = false)
+        bool follow = false, AgentMediaReferenceContent? video = null, Guid[]? approved = null, Action<string>? estimate = null, bool estimateOnly = false, string? swapInstructions = null)
     {
         if (input is null || input.WorkstreamId == Guid.Empty && origin?.ConversationId is null) return AgentWorkResult.Failure("workstreamId is required.");
         if (string.IsNullOrWhiteSpace(input.Brief)) return AgentWorkResult.Failure("brief is required.");
@@ -90,14 +90,39 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         }
         var profile = CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),input.WorkstreamId,input.Brief,input.Production);
         input = input with { Production = profile.Production };
+        bool swap = input.Technique=="character-swap" || input.Production?.ImageTool=="character-swap";
+        bool refVideo = input.Technique=="reference-video" || input.Production?.ReferenceVideo==true ||
+            input.MediaKind==ArtMediaKinds.Video && profile.References.Length>0;
+        if (swap && (input.MediaKind!="image" || input.SourceAssetIds is not { Count:2 } || input.SourceAssetIds.Contains(Guid.Empty) ||
+            input.Technique is not (null or "character-swap") || input.Production?.ImageTool is not (null or "character-swap")))
+            return AgentWorkResult.Failure("Supply the scene first and the replacement character second for a still image.");
+        if (refVideo)
+        {
+            var clip=input.Production ?? new MediaProduction([new()]);
+            if (input.MediaKind!="video" || input.Technique is not (null or "reference-video" or "reference") ||
+                input.SourceAssetIds is not { Count: >=1 and <=4 } refs || refs.Contains(Guid.Empty) || refs.Distinct().Count()!=refs.Count ||
+                clip.Local || clip.Combine!="single" || clip.Variants!=1 || clip.ImageTool!=null || clip.Shots!=null ||
+                clip.FirstLast || clip.GenerateAudio || clip.ContinuousShots ||
+                clip.Exports.Any(e=>e.Frame!=null || e.Format is not (null or "mp4" or "webm")))
+                return AgentWorkResult.Failure("Use one to four distinct reference stills for one video without a soundtrack or endpoint controls.");
+            input=input with { Technique=null, Production=clip with { ReferenceVideo=true, LocalOnly=true } };
+        }
         if (profile.References.Length > 0)
         {
-            if (input.MediaKind != ArtMediaKinds.Image || input.SourceAssetIds?.Count != profile.References.Length ||
-                input.Technique is not (null or "reference" or "character") || input.Production?.Local == true)
+            bool separateScene=swap && profile.References is [{Role:"identity"}];
+            if (separateScene)
+            {
+                // The scene is supplied separately. Only the identity is pinned by the profile.
+                profile=profile with { References=[new("Scene","composition"), ..profile.References] };
+            }
+            if (swap && profile.References is not [{Role:"composition" or "environment"},{Role:"identity"}])
+                return AgentWorkResult.Failure("Use a scene (composition or environment) followed by one identity for character replacement.");
+            if (input.SourceAssetIds?.Count != profile.References.Length ||
+                input.Technique is not (null or "reference" or "character" or "character-swap") || input.Production?.Local == true)
                 return AgentWorkResult.Failure("Use this profile with its complete ordered set of still images.");
             if (origin?.ConversationId == null)
             {
-                if (profile.References.Any(r=>r.Sha256 == null))
+                if (profile.References.Skip(separateScene?1:0).Any(r=>r.Sha256 == null))
                     return AgentWorkResult.Failure("Pin every profile SHA-256 and provide the matching project assets in order.");
                 for (int i=0;i<profile.References.Length;i++)
                 {
@@ -109,7 +134,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                     profile.Verify(i,grant.Sha256);
                 }
             }
-            input=input with { Technique="reference" };
+            if (!swap && !refVideo) input=input with { Technique="reference" };
         }
         if (input.Production?.DelayMinutes is < 0 or > 1440)
             return AgentWorkResult.Failure("Choose a delay from 0 to 1440 minutes.");
@@ -168,13 +193,13 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         }
         if (imageTool != null)
         {
-            if (imageTool is not ("cutout" or "upscale2x" or "upscale4x" or "reference" or "inpaint" or "outpaint" or "replace-background") || input.Technique != null && !IsImageTool(input.Technique))
+            if (imageTool is not ("cutout" or "upscale2x" or "upscale4x" or "reference" or "character-swap" or "inpaint" or "outpaint" or "replace-background") || input.Technique != null && !IsImageTool(input.Technique))
                 return AgentWorkResult.Failure("Choose one image tool. AI enlargement supports 2x or 4x.");
             var production = input.Production ?? new MediaProduction([new()]);
             var sources = input.SourceAssetIds?.Count ?? 0;
             if (input.MediaKind != ArtMediaKinds.Image || production.Local || production.Combine != "single" || input.DurationSeconds.HasValue ||
                 sources > 0 && production.Variants != 1 || input.SourceAssetIds?.Distinct().Count() != input.SourceAssetIds?.Count ||
-                (imageTool switch { "inpaint" => sources!=2, "reference" => sources is <1 or >4,
+                (imageTool switch { "inpaint" or "character-swap" => sources!=2, "reference" => sources is <1 or >4,
                     "cutout" => sources>1, _ => sources!=1 }))
                 return AgentWorkResult.Failure("Use an image and a matching PNG mask for inpainting, one to four distinct references, or one source for a single-image edit.");
             if (production.Exports.Any(e => e.Format is not (null or "png" or "webp") || e.KeyColor != null || e.Frame != null || e.Seconds != null))
@@ -210,7 +235,8 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             (!motion || support.TryGetProperty("videoMotion",out var enabled) && enabled.ValueKind == JsonValueKind.True) &&
             (input.Production?.Local == true || !localOnly ||
                 support.TryGetProperty("localProvider",out var local) && local.ValueKind == JsonValueKind.True));
-        var feature = input.Production?.ContinuousShots == true ? "continuousOperations" :
+        var feature = swap ? "characterSwapOperations" : refVideo ? "referenceVideoOperations" :
+            input.Production?.ContinuousShots == true ? "continuousOperations" :
             input.Production is { FirstLast:true } or { GenerateAudio:true } ? "motionOperations" :
             input.Production?.Shots!=null ? "sequenceOperations" :
             imageTool is "inpaint" or "outpaint" or "replace-background" or "reference" ? "referenceOperations" : null;
@@ -222,6 +248,23 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                     ? ids.EnumerateArray().Where(x=>x.ValueKind == JsonValueKind.String && x.TryGetGuid(out _)).Select(x=>x.GetGuid()).ToHashSet() : [];
                 return p with { Operations=p.Operations.Where(o=>eligible.Contains(o.Id)).ToArray() };
             }).Where(p=>p.Operations.Any(o=>o.OperationTypeKey==operationTypeKey));
+        if (!swap && !refVideo)
+        {
+            // Dedicated models are never candidates for a normal edit, even if marked default.
+            candidates=candidates.Select(p =>
+            {
+                if (p.Operations.Count==0 || p.ConfigurationSchemas.ValueKind!=JsonValueKind.Object ||
+                    !p.ConfigurationSchemas.TryGetProperty("media.production.v1",out var schema) ||
+                    schema.ValueKind!=JsonValueKind.Object) return p;
+                var dedicated = new HashSet<Guid>();
+                foreach (var name in new[] { "characterSwapOperations","referenceVideoOperations" })
+                    if (schema.TryGetProperty(name,out var ids) && ids.ValueKind==JsonValueKind.Array)
+                        foreach (var id in ids.EnumerateArray())
+                            if (id.ValueKind==JsonValueKind.String && id.TryGetGuid(out var value)) dedicated.Add(value);
+                return p with { Operations=p.Operations.Where(o=>!dedicated.Contains(o.Id)).ToArray(),
+                    Eligible=p.Eligible && p.Operations.Any(o=>o.OperationTypeKey==operationTypeKey && !dedicated.Contains(o.Id)) };
+            });
+        }
         if (imageTool == null && input.Technique is { Length: > 0 } technique)
         {
             if (!Techniques.Contains(technique)) return AgentWorkResult.Failure("Unknown creative technique.");
@@ -230,6 +273,9 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                 .Where(p => p.Operations.Any(o => o.OperationTypeKey == operationTypeKey));
         }
         var provider = SelectProvider(candidates, operationTypeKey);
+        if (provider is null && (swap || refVideo))
+            return AgentWorkResult.Failure(swap ? "Enable the local ComfyUI character-swap image editing workflow in Headquarters." :
+                "Enable the local ComfyUI reference-to-video editing workflow in Headquarters.");
         if (provider is null && imageTool != null)
             return AgentWorkResult.Failure("Enable a local " + Describe(operationTypeKey) + " operation with AI image tools in Headquarters.");
         if (provider is null && input.Technique is "voiceover" or "music" or "sfx")
@@ -256,7 +302,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         }
         await context.ReportProgressAsync(new { stage = "writing-prompt", message = "Turning the brief into a prompt." }, cancellationToken);
         var settings = Settings;
-        var draft = prompt ?? (input.Production?.Local == true || (imageTool is "cutout" or "upscale2x" or "upscale4x") && input.SourceAssetIds?.Count == 1 ? PromptWriter.Fallback(input.Brief) : await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
+        var draft = swap ? SwapDirection(swapInstructions ?? input.Brief) : prompt ?? (input.Production?.Local == true || (imageTool is "cutout" or "upscale2x" or "upscale4x") && input.SourceAssetIds?.Count == 1 ? PromptWriter.Fallback(input.Brief) : await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
             input.MediaKind, input.Brief, cancellationToken));
 
         var brand = (Settings.GetString("brandGuidance")+" "+profile.Guidance+" "+profile.OrderedGuidance).Trim();
@@ -323,7 +369,17 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             job.ErrorCode, job.ErrorMessage, Provenance(job.OperationTypeKey, job.ProviderInstallationId)));
     }
 
-    private static bool IsImageTool(string? technique) => technique is "remove-background" or "transparent" or "upscale" or "inpaint" or "outpaint" or "replace-background" or "reference";
+    // Intake classifies the edit without seeing pixels. Never use an inferred pose or wardrobe
+    // from that draft as evidence about the scene. Leave visual interpretation to H3.
+    private static PromptDraft SwapDirection(string brief)
+    {
+        var direction=System.Text.RegularExpressions.Regex.Replace(brief,
+            @"(?i)\b(?:character|visual|profile|campaign|product|preset)\s*:\s*[a-z0-9_-]+|<(?:Picture|Video|Audio) \d+>", " ").Trim();
+        return PromptWriter.Fallback("Preserve the first scene's exact pose, framing, lighting, props and unrelated subjects. " +
+            "Use the second character's identity and appearance. Follow only the requested changes. " + direction);
+    }
+
+    private static bool IsImageTool(string? technique) => technique is "remove-background" or "transparent" or "upscale" or "inpaint" or "outpaint" or "replace-background" or "reference" or "character-swap";
 
     private static int UpscaleFactor(string text)
     {

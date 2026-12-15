@@ -49,14 +49,13 @@ public sealed partial class GenerativeArtistAgent
                     return Block("Check access to the source files, their size and the configured vision model.");
                 }
             }
-            if (choice.Action == "image" && CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),a.WorkstreamId,brief,null).References.Length>0)
-                choice=choice with { Action="edit", Technique="reference" };
+            choice=DirectReferences(choice,CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),a.WorkstreamId,brief,null).References.Length>0);
             var edit = choice.Action is "edit" or "animate" or "finish";
             if (edit && source.Length == 0) return Block("Provide source media with the task.");
             var video = a.Evidence.Any(e => e.Kind == "media-asset" && e.ContentType?.StartsWith("video/") == true);
             var result = await CreateAsync(work, BuildRequest(choice, brief, a.WorkstreamId, a.ItemId, edit ? source : null, video),
                 ctx, ct, new(AssignmentWorkId: work.WorkId), key, new(choice.Prompt!, choice.NegativePrompt),
-                FollowRequested(choice,brief,video));
+                FollowRequested(choice,brief,video),swapInstructions:a.Instructions ?? "Replace the character.");
             if (!result.Succeeded) return Block(result.Error ?? "Generation could not start.");
             return AgentWorkResult.WaitForMedia(result.Value!.Value.Deserialize<CreateArtResponse>(Web)!.JobId);
         }

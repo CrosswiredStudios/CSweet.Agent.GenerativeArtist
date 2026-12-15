@@ -1,0 +1,7 @@
+{
+  "action": "edit",
+  "technique": "character-swap",
+  "prompt": "Character replacement in the first attached image, which is the scene: the woman riding the bicycle is swapped out and replaced by the ginger bearded character taken from the second attached image, which is the identity reference only. Carry over his hair colour, beard, facial structure, skin tone and general build while keeping the seated cycling pose, hand position on the handlebars, body angle and framing from the scene. Preserve everything else exactly: the bicycle, its frame, wheels and accessories, the background setting, ground, lighting direction, colour temperature, depth of field, grain and overall composition. He wears the same clothing as the woman he replaces unless his own wardrobe naturally reads differently, and remains firmly seated on the bike in contact with the pedals and handlebars. Photorealistic, seamless integration, matching shadows and perspective, no visible seam or cutout edges. Deliver the result framed as a 16:9 landscape image at 1024x576.",
+  "negativePrompt": "",
+  "reply": ""
+}
