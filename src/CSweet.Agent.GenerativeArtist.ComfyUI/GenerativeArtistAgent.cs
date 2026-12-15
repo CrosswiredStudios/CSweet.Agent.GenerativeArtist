@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "1.6.0";
+    public const string AgentVersion = "1.7.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -43,6 +43,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             {
                 WorkManagementCapabilityNames.ExecutionRun => await RunAsync(request, context, cancellationToken),
                 StoryboardCapability => await PlanBoardAsync(DeserializePayload<BoardRequest>(request.Arguments), context, cancellationToken),
+                ProductPhotoBrief.Capability => await ProductAsync(request, DeserializePayload<ProductPhotoRequest>(request.Arguments), context, cancellationToken),
                 CreateCapability => await CreateAsync(request, DeserializePayload<CreateArtRequest>(request.Arguments), context, cancellationToken),
                 ResultCapability => await ReadResultAsync(DeserializePayload<ReadArtResultRequest>(request.Arguments), context, cancellationToken),
                 _ => AgentWorkResult.Failure($"Capability '{request.Capability}' is not supported.")
@@ -250,6 +251,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         var providers = await context.Platform.ReadMediaProvidersAsync(
             new ReadMediaProviderCatalogRequest([operationTypeKey]), cancellationToken);
         // Older hosts ignore unknown JSON fields. Do not turn a crop into a generative edit there.
+        bool band = input.Production?.Exports.Any(e => e.TitleBand != null) == true;
         bool motion = follow || input.Production?.Exports.Any(e=>e.Stabilize || e.SubjectPath != null) == true;
         var candidates = providers.Where(x => input.Production == null && !localOnly ||
             x.ConfigurationSchemas.ValueKind == JsonValueKind.Object &&
@@ -258,6 +260,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             (control?.PreserveEdges != true || support.TryGetProperty("poseContact", out var contact) && contact.ValueKind == JsonValueKind.True) &&
             (imageTool == null || support.TryGetProperty("imageTools", out var tools) && tools.ValueKind == JsonValueKind.True) &&
             (input.Production?.Captions==null || support.TryGetProperty("timedCaptions",out var captions) && captions.ValueKind==JsonValueKind.True) &&
+            (!band || support.TryGetProperty("titleBands", out var titles) && titles.ValueKind == JsonValueKind.True) &&
             (!motion || support.TryGetProperty("videoMotion",out var enabled) && enabled.ValueKind == JsonValueKind.True) &&
             (input.Production?.Local == true || !localOnly ||
                 support.TryGetProperty("localProvider",out var local) && local.ValueKind == JsonValueKind.True));
@@ -315,6 +318,8 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         if (provider is null && (swap || refVideo))
             return AgentWorkResult.Failure(swap ? "Enable the local ComfyUI character-swap image editing workflow in Headquarters." :
                 "Enable the local ComfyUI reference-to-video editing workflow in Headquarters.");
+        if (provider is null && band)
+            return AgentWorkResult.Failure("Enable a compatible local image editor with title band support or remove the headline and call to action.");
         if (provider is null && imageTool != null)
             return AgentWorkResult.Failure("Enable a local " + Describe(operationTypeKey) + " operation with AI image tools in Headquarters.");
         if (provider is null && input.Technique is "voiceover" or "music" or "sfx")
