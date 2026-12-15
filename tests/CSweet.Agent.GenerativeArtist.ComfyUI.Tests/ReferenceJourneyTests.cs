@@ -12,7 +12,7 @@ public partial class MediaJourneyTests
             TestModel=()=>new Script(technique=="reference-video"?"animate":"edit",technique)
         },platform,businessId:org.ToString());
 
-    private void ReferenceCatalogue(bool available=true, bool local=true, bool ordinaryDefault=true, bool controls=false)
+    private void ReferenceCatalogue(bool available=true, bool local=true, bool ordinaryDefault=true, bool controls=false, bool contact=false)
     {
         platform.RegisterCapability<ReadMediaProviderCatalogRequest,MediaProviderSummary[]>(PlatformCapabilities.MediaProviderCatalogRead,(q,_) =>
         {
@@ -21,7 +21,7 @@ public partial class MediaJourneyTests
             var schema=JsonSerializer.SerializeToElement(new Dictionary<string,object>
             {
                 ["media.production.v1"]=new { localProvider=local, imageTools=true,
-                    controlOperations=controls ? dedicated : [],
+                    poseContact=contact, controlOperations=controls ? dedicated : [],
                     characterSwapOperations=kind==MediaOperationTypeKeys.ImageEditV1 ? dedicated : [],
                     referenceVideoOperations=kind==MediaOperationTypeKeys.VideoEditV1 ? dedicated : [] }
             });

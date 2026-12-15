@@ -5,7 +5,7 @@ Kai Nakoa creates and edits images and videos through connected media providers 
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `1.5.0` |
+| Agent version | `1.6.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
 | Specializations | `generative-media`, `image-generation`, `video-generation`, `comfyui` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `generative-art.storyboard.v1`, `work.execution.run` |
@@ -57,7 +57,25 @@ Message Kai directly to create a still or clip, revise a single attached image, 
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
 
-## Pose, depth and composition in 1.5.0
+## Motion and hand placement in 1.6.0
+
+Choose `motion:subtle`, `motion:balanced` or `motion:dynamic` on a single generated clip. Describe what moves, in which direction and what should stay still. This changes the generation prompt and the default guide strength. Export speed, duration and frame rate remain independent.
+
+- "Create a five-second video following this composition. Snow blows from left to right. Keep the camera still. motion:dynamic"
+- "Match this person's pose and keep both hands on the piano keys. control:pose-contact"
+- "Create a five-second video of the pianist. Maintain hand contact with the keys while the sleeves sway. control:pose-contact motion:subtle strength:1.1"
+
+| Still guide | Image | Subtle video | Balanced video (default) | Dynamic video |
+| --- | ---: | ---: | ---: | ---: |
+| Pose | 1 | 1 | 0.85 | 0.75 |
+| Pose with object contact | 1.25 | 1 | 0.75 | 0.60 |
+| Depth or composition | 1 | 1 | 0.65 | 0.60 |
+
+Explicit strength wins. Weaker guides can allow more motion and more changes in framing or hand placement. Pose contact adds outlines from the original photo, so it may also preserve some background shapes. For a new background or a prepared skeleton use `control:pose`. Contact requires an updated local Headquarters adapter advertising `poseContact`, the same H3 control templates and built-in Canny and ImageBlend nodes. No new weights or permissions are required.
+
+For `generative-art.create.v1`, use `"technique":"pose-contact"` and optionally `"motion":"dynamic"` on video. To specify the strength yourself use `production.control` with `{"kind":"pose","preserveEdges":true,"strength":1.1}` and one original photo. A supplied control object retains its own strength (default 1). The motion field also works on single generated clips without a guide.
+
+## Pose, depth and composition
 
 Send one clear PNG, JPEG or WebP guide, or use an approved reference in the same conversation.
 
@@ -69,7 +87,7 @@ Send one clear PNG, JPEG or WebP guide, or use an approved reference in the same
 | Supply an existing map | Use this prepared edge map to paint a coastal village. |
 
 Mention a pose map, depth map or edge map to skip guide extraction. A raw photo uses person keypoints, estimated depth or detected edges.
-Use one control at a time. Strength defaults to 1 and must be greater than zero and at most 2. Use a similar aspect ratio and a clearly visible
+Use one control at a time. Strength must be greater than zero and at most 2. See the defaults above. Use a similar aspect ratio and a clearly visible
 person for pose. The same guide applies throughout a video. Results can vary in identity, limb placement and detail.
 For a reusable profile, supply one approved reference whose role matches the control. Add the control selector to the request.
 
@@ -80,7 +98,7 @@ Configure the [H3 control workflows](https://github.com/CrosswiredStudios/C-Swee
 A legacy tagged local image workflow supports a prepared pose or depth map at default strength on older hosts.
 Ordinary references, character swaps, keyframes, audio and multiple variants are separate requests.
 
-## Media production in 1.5.0
+## Media production
 
 Install Headquarters with the media.production.v1 catalog entry and FFmpeg and FFprobe on the worker PATH. Configure an editing operation even for a local edit. Headquarters checks access through that operation and skips the provider call for a mechanical transform. The reasoning model still handles conversation. Use a vision-capable model for review and smart cropping.
 
