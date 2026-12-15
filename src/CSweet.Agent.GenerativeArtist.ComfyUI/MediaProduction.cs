@@ -10,7 +10,12 @@ public sealed record MediaExport(int? Width = null, int? Height = null, string F
     bool Interpolate = false, double Fade = 0, string? KeyColor = null,
     int? CropX = null, int? CropY = null, int? CropWidth = null, int? CropHeight = null,
     int OffsetX = 0, int OffsetY = 0, string Font = "Sans", bool Shadow = true,
-    bool Stabilize = false, IReadOnlyList<SubjectPoint>? SubjectPath = null);
+    bool Stabilize = false, IReadOnlyList<SubjectPoint>? SubjectPath = null)
+{
+    public MediaTitleBand? TitleBand { get; init; }
+}
+
+public sealed record MediaTitleBand(string Headline, string CallToAction, string Color, bool Top);
 
 /// <summary>Visual center relative to the active frame, measured from the top left.</summary>
 public sealed record SubjectPoint(double X, double Y);

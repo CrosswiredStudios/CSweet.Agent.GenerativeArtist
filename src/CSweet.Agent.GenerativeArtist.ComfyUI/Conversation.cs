@@ -226,6 +226,17 @@ public sealed partial class GenerativeArtistAgent
             if (attached.Length != retained.Attachments.Count || attached.Any(x => x.MediaAssetId is null))
                 return "Please attach an accessible image or video.";
             var project = delegation?.WorkContext?.WorkstreamId ?? input.WorkContext?.WorkstreamId ?? Guid.Empty;
+            if (current.StartsWith(ProductPhotoBrief.Prefix, StringComparison.Ordinal))
+            {
+                if (attached.Length != 1 || !IsImage(attached[0]))
+                    return "Attach one product photo to this request.";
+                var photo = ProductPhotoBrief.Parse(current);
+                var created = await ProductAsync(new(input.MessageId,ProductPhotoBrief.Capability,default),
+                    new(project,attached[0].MediaAssetId!.Value,photo),context,ct,new(chat,input.MessageId,delegation?.Id),key);
+                if (!created.Succeeded) return created.Error ?? "Check your photo and local image workflow.";
+                var action = photo.Treatment == "original" ? "local layout without redrawing the product" : "one styled scene for product review";
+                return $"I queued {action} with {photo.Layouts.Length} PNG export(s). I'll post the files here.";
+            }
             var visual = CreativeProfiles.Apply(Settings.GetString("creativeProfiles"), project, current, null);
             var names = ReferenceNames(current);
             bool hasProfile = visual.References.Length > 0;

@@ -392,7 +392,7 @@ public partial class MediaJourneyTests
 
     private CommunicationAttachment Image(Guid id) => new(Guid.NewGuid(), id, "source.png", "image/png", 12, "hash")
         { MediaAssetId = reference };
-    private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true, bool imageTools = false, string? extra = null, string operationName = "local")
+    private CommunicationMessageReceivedEvent Setup(string text, bool attached = false, bool prior = false, bool video = false, bool motionSupport = true, bool imageTools = false, string? extra = null, string operationName = "local", bool titleBands = true)
     {
         var last = Guid.NewGuid();
         var current = new CommunicationMessage(message, 2, chat, Guid.NewGuid(), "Owner", "Human", text, DateTimeOffset.UtcNow)
@@ -405,8 +405,8 @@ public partial class MediaJourneyTests
         {
             var kind = q.OperationTypeKeys!.Single();
             return Task.FromResult(new MediaProviderSummary[] {
-                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, timedCaptions=true, motionOperations=new[]{operation}, sequenceOperations=new[]{operation}, continuousOperations=new[]{operation}, renderEstimates=new[]{new { id=operation, usdPerRender=.2m, secondsPerRender=25, maxRenders=12 }}, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true),
-                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, imageTools, timedCaptions=true, motionOperations=new[]{operation}, sequenceOperations=new[]{operation}, continuousOperations=new[]{operation}, renderEstimates=new[]{new { id=operation, usdPerRender=.2m, secondsPerRender=25, maxRenders=12 }}, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true)
+                new(Guid.Empty, "other", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, titleBands, imageTools, timedCaptions=true, motionOperations=new[]{operation}, sequenceOperations=new[]{operation}, continuousOperations=new[]{operation}, renderEstimates=new[]{new { id=operation, usdPerRender=.2m, secondsPerRender=25, maxRenders=12 }}, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true),
+                new(provider, "core.media-provider.comfyuilocal", "1", [kind], JsonSerializer.SerializeToElement(new Dictionary<string,object> { ["media.production.v1"] = new { localProvider = true, videoMotion = motionSupport, titleBands, imageTools, timedCaptions=true, motionOperations=new[]{operation}, sequenceOperations=new[]{operation}, continuousOperations=new[]{operation}, renderEstimates=new[]{new { id=operation, usdPerRender=.2m, secondsPerRender=25, maxRenders=12 }}, referenceOperations=imageTools ? new[]{operation} : Array.Empty<Guid>() } }), true)
                 { Operations = [new(operation, operationName, kind, true)] } });
         });
         platform.RegisterCapability<ReadMediaJobRequest, MediaJob[]>(PlatformCapabilities.MediaJobRead, (q, _) =>

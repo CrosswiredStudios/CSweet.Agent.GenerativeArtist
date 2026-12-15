@@ -5,7 +5,7 @@ Kai Nakoa creates and edits images and videos through connected media providers 
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `1.6.0` |
+| Agent version | `1.7.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
 | Specializations | `generative-media`, `image-generation`, `video-generation`, `comfyui` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `generative-art.storyboard.v1`, `work.execution.run` |
@@ -56,6 +56,26 @@ Select a reasoning service and model during setup. Enable generation and editing
 Message Kai directly to create a still or clip, revise a single attached image, or animate the most recent image in the chat. Kai acknowledges a queued job and posts the result in the same conversation. Delegated work also reports progress and the final outcome. Project tasks release their lease while waiting and return media references as evidence after completion.
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
+
+## Product photography and social layouts in 1.7.0
+
+In Marketing, open Content and choose **Create product images**. Select an artist with
+the approved `generative-art.product-photo.v1` capability, then open the private workspace.
+Select one PNG, JPEG or WebP photo. Keep original uses local finishing without generating
+a scene. Style a scene submits a single local ComfyUI reference edit. Check the results
+against the original before using them. Render a clean scene first if you want to reuse
+it for different copy. Select it as the reference and keep the original for later layouts.
+
+Choose feed, square, story or landscape. Each size can have a separate crop, headline,
+call to action and band color. Copy is typeset after rendering. Limits are four outputs
+or the configured installation limit, whichever is lower. Requires updated Headquarters
+and a local image editing configuration. Preview guides are illustrative. Applying a
+result updates a single post draft. Rights checks and publication remain separate.
+
+Project callers send `{workstreamId, sourceAssetId, photo}` using ProductPhotoRequest.
+Direct messages use ProductPhotoBrief.ToMessage() with exactly one attached product.
+Campaign and post IDs group requests and never grant access. A structured brief does
+not use model inference or accept arbitrary workflow arguments.
 
 ## Motion and hand placement in 1.6.0
 

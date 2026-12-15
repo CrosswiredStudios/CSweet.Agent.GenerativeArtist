@@ -18,7 +18,7 @@
   },
   "id": "com.csweet.generative-artist",
   "name": "Kai Nakoa",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -37,6 +37,189 @@
     "maximumVersion": "2.x"
   },
   "provides": [
+    {
+      "name": "generative-art.product-photo.v1",
+      "description": "Fit an original product photo locally or create one styled scene for up to four social placements.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "workstreamId",
+          "sourceAssetId",
+          "photo"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "workstreamId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceAssetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "photo": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "treatment",
+              "layouts"
+            ],
+            "properties": {
+              "treatment": {
+                "enum": [
+                  "original",
+                  "styled"
+                ]
+              },
+              "scene": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "preserve": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "style": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "layouts": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "width",
+                    "height"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "width": {
+                      "enum": [
+                        1080,
+                        1920
+                      ]
+                    },
+                    "height": {
+                      "enum": [
+                        1080,
+                        1350,
+                        1920
+                      ]
+                    },
+                    "fit": {
+                      "enum": [
+                        "cover",
+                        "contain"
+                      ]
+                    },
+                    "x": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "y": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "headline": {
+                      "type": "string",
+                      "maxLength": 38
+                    },
+                    "callToAction": {
+                      "type": "string",
+                      "maxLength": 25
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{6}$"
+                    },
+                    "top": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "operationTypeKey": {
+            "type": "string"
+          },
+          "providerInstallationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "negativePrompt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provenance": {
+            "type": "object",
+            "properties": {
+              "aiGenerated": {
+                "type": "boolean"
+              },
+              "disclosure": {
+                "type": "string"
+              },
+              "createdBy": {
+                "type": "string"
+              },
+              "agentVersion": {
+                "type": "string"
+              },
+              "operationTypeKey": {
+                "type": "string"
+              },
+              "providerInstallationId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "aiGenerated",
+              "disclosure",
+              "createdBy",
+              "agentVersion",
+              "operationTypeKey",
+              "providerInstallationId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "jobId",
+          "status",
+          "operationTypeKey",
+          "providerInstallationId",
+          "prompt",
+          "provenance"
+        ],
+        "additionalProperties": false
+      },
+      "executionTimeoutSeconds": 120,
+      "idempotency": "work-item",
+      "riskClass": "standard"
+    },
     {"name":"generative-art.storyboard.v1","description":"Plan a four-shot educational animation with sound cues. Does not request media.","inputSchema":{"type":"object","required":["brief","lesson","shots","idempotencyKey"],"properties":{"brief":{"type":"string","maxLength":600},"lesson":{"type":"string","maxLength":600},"shots":{"type":"array","items":{"type":"string","maxLength":240},"minItems":4,"maxItems":4},"idempotencyKey":{"type":"string","maxLength":180}},"additionalProperties":false},"outputSchema":{"type":"object","properties":{"shots":{"type":"array","items":{"type":"string","maxLength":450},"minItems":4,"maxItems":4}},"required":["shots"]},"executionTimeoutSeconds":300,"idempotency":"work-item","riskClass":"standard"},
     {
       "name": "generative-art.create.v1",
