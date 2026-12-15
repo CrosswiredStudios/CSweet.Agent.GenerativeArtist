@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "1.5.0";
+    public const string AgentVersion = "1.6.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -90,7 +90,23 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         }
         var profile = CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),input.WorkstreamId,input.Brief,input.Production);
         input = input with { Production = profile.Production };
-        var control = input.Production?.Control ?? (Spatial(input.Technique) ? new SpatialControl(input.Technique!) : null);
+        if (input.Technique == "pose-contact")
+        {
+            if (input.Production?.Control is { PreserveEdges:false })
+                return AgentWorkResult.Failure("Use pose-contact with an original photo and preserveEdges enabled.");
+            var planForContact = input.Production ?? new MediaProduction([new()]);
+            var contactMotion = input.MediaKind == "video" ? input.Motion ?? "balanced" : null;
+            var pose = planForContact.Control ?? new SpatialControl("pose", Strength:GuideStrength("pose-contact", contactMotion))
+                { PreserveEdges = true };
+            input = input with { Technique = "pose", Production = planForContact with { Control = pose } };
+        }
+        var guidedVideo = input.MediaKind == "video" && (input.Production?.Control != null || Spatial(input.Technique));
+        var intensity = input.Motion ?? (guidedVideo ? "balanced" : null);
+        if (intensity != null && (!KnownMotion(intensity) || input.MediaKind != "video" ||
+            input.Production is { Local:true } or { Shots:not null }))
+            return AgentWorkResult.Failure("Use subtle, balanced or dynamic motion for one generated video.");
+        var control = input.Production?.Control ?? (Spatial(input.Technique)
+            ? new SpatialControl(input.Technique!, Strength: GuideStrength(input.Technique!, intensity)) : null);
         if (control != null)
         {
             if (input.Technique != null && input.Technique != control.Kind ||
@@ -239,6 +255,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             x.ConfigurationSchemas.ValueKind == JsonValueKind.Object &&
             x.ConfigurationSchemas.TryGetProperty("media.production.v1",out var support) &&
             support.ValueKind == JsonValueKind.Object &&
+            (control?.PreserveEdges != true || support.TryGetProperty("poseContact", out var contact) && contact.ValueKind == JsonValueKind.True) &&
             (imageTool == null || support.TryGetProperty("imageTools", out var tools) && tools.ValueKind == JsonValueKind.True) &&
             (input.Production?.Captions==null || support.TryGetProperty("timedCaptions",out var captions) && captions.ValueKind==JsonValueKind.True) &&
             (!motion || support.TryGetProperty("videoMotion",out var enabled) && enabled.ValueKind == JsonValueKind.True) &&
@@ -291,6 +308,8 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                 .Where(p => p.Operations.Any(o => o.OperationTypeKey == operationTypeKey));
         }
         var provider = SelectProvider(candidates, operationTypeKey);
+        if (provider is null && control?.PreserveEdges == true)
+            return AgentWorkResult.Failure("Enable a local control workflow on Headquarters with pose contact support, or request control:pose for skeleton only.");
         if (provider is null && control != null)
             return AgentWorkResult.Failure($"Enable the local ComfyUI control-to-{input.MediaKind} editing workflow for {control.Kind} guidance.");
         if (provider is null && (swap || refVideo))
@@ -322,9 +341,11 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         }
         await context.ReportProgressAsync(new { stage = "writing-prompt", message = "Turning the brief into a prompt." }, cancellationToken);
         var settings = Settings;
-        var draft = control != null ? ControlDirection(control, input.Brief) :
+        var draft = control != null ? ControlDirection(control, input.Brief, intensity) :
             swap ? SwapDirection(swapInstructions ?? input.Brief) : prompt ?? (input.Production?.Local == true || (imageTool is "cutout" or "upscale2x" or "upscale4x") && input.SourceAssetIds?.Count == 1 ? PromptWriter.Fallback(input.Brief) : await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
             input.MediaKind, input.Brief, cancellationToken));
+
+        if (intensity != null) draft = DirectMotion(draft, intensity);
 
         var brand = (Settings.GetString("brandGuidance")+" "+profile.Guidance+" "+profile.OrderedGuidance).Trim();
         if (input.Production?.Local != true && (brand.Length > 0 || input.Production?.Style is { Length: > 0 }))
@@ -332,6 +353,8 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             var guidance = string.Join(" ",new[] { brand, input.Production?.Style }.Where(s => !string.IsNullOrWhiteSpace(s)));
             if (guidance.Length > 1000) return AgentWorkResult.Failure("Shorten the brand kit to 1000 characters.");
             var limit = 1980 - guidance.Length;
+            if ((control != null || intensity != null) && draft.Prompt.Length > limit)
+                return AgentWorkResult.Failure("Shorten the scene or brand guidance to preserve the requested movement and pose.");
             if (input.Production?.Shots is { } parts)
             {
                 if (parts.Any(s=>s.Length+guidance.Length+20>1600))
@@ -388,22 +411,6 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         return AgentWorkResult.Success(new ArtResultResponse(job.Id, job.WorkstreamId, job.Status,
             job.Assets.Select(x => new ArtAsset(x.Id, x.FileName, x.ContentType, x.Size, x.Sha256, x.Width, x.Height, x.DurationSeconds)).ToList(),
             job.ErrorCode, job.ErrorMessage, Provenance(job.OperationTypeKey, job.ProviderInstallationId)));
-    }
-
-    // Intake classifies the edit without seeing pixels. Never use an inferred pose or wardrobe
-    // from that draft as evidence about the scene. Leave visual interpretation to H3.
-    private static PromptDraft ControlDirection(SpatialControl control, string brief)
-    {
-        // Intake has no pixels. An embellished action can override a standing or seated skeleton.
-        var instruction = control.Kind switch
-        {
-            "pose" => "Match the guide's posture and limb positions.",
-            "depth" => "Keep the guide's spatial depth, subject distances and foreground and background layers.",
-            _ => "Follow the guide's outlines, framing and relative placement of subjects."
-        };
-        var direction = System.Text.RegularExpressions.Regex.Replace(brief,
-            @"(?i)\b(?:control(?:net)?|strength|character|visual|profile|campaign|product|preset)\s*[:=]\s*[\w.-]+|<(?:Picture|Video|Audio) \d+>", " ").Trim();
-        return PromptWriter.Fallback($"{instruction} {direction}");
     }
 
     private static PromptDraft SwapDirection(string brief)

@@ -18,7 +18,7 @@
   },
   "id": "com.csweet.generative-artist",
   "name": "Kai Nakoa",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "publisher": {
     "id": "com.csweet",
     "name": "C-Sweet"
@@ -66,6 +66,10 @@
               "image",
               "video"
             ]
+          },
+          "motion": {
+            "enum": ["subtle","balanced","dynamic",null],
+            "description": "Motion intensity for a single generated video. Guided clips default to balanced. Explicit control strength takes precedence."
           },
           "aspectRatio": {
             "type": [
@@ -155,6 +159,7 @@
                 "required": ["kind"],
                 "properties": {
                   "kind": {"enum":["pose","depth","composition"]},
+                  "preserveEdges": {"type":"boolean","default":false,"description":"Anchor object contact using outlines from an original pose photo."},
                   "prepared": {"type":"boolean","default":false},
                   "strength": {"type":"number","exclusiveMinimum":0,"maximum":2,"default":1}
                 }
@@ -214,7 +219,7 @@
               "string",
               "null"
             ],
-            "description": "Use character-swap with a scene and identity still in order, or reference-video with one to four ordered reference stills. Use pose, depth or composition with one still guide. Other local editing techniques and tagged workflows are supported."
+            "description": "Use character-swap with a scene and identity still in order, or reference-video with one to four ordered reference stills. Use pose, depth or composition with one still guide. Use pose-contact with an original photo for joint and object alignment. Other local editing techniques and tagged workflows are supported."
           }
         },
         "required": [
