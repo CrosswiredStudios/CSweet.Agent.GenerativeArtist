@@ -49,7 +49,7 @@ public sealed partial class GenerativeArtistAgent
                     return Block("Check access to the source files, their size and the configured vision model.");
                 }
             }
-            choice=DirectReferences(choice,CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),a.WorkstreamId,brief,null).References.Length>0);
+            choice=DirectReferences(choice,CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),a.WorkstreamId,brief,null).References.Length>0,brief);
             var edit = choice.Action is "edit" or "animate" or "finish";
             if (edit && source.Length == 0) return Block("Provide source media with the task.");
             var video = a.Evidence.Any(e => e.Kind == "media-asset" && e.ContentType?.StartsWith("video/") == true);

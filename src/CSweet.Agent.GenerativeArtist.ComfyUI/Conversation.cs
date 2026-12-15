@@ -13,7 +13,7 @@ public sealed partial class GenerativeArtistAgent
     internal Func<IChatClient>? TestModel { get; init; }
     private sealed record Intent(string Action, string? Prompt, string? NegativePrompt, string? Reply, string? Technique = null);
     internal static readonly string[] Techniques = ["inpaint", "outpaint", "remove-background", "replace-background",
-        "pose", "depth", "sketch", "character", "tile", "sprites", "transparent", "reference", "character-swap", "reference-video", "first-last",
+        "pose", "depth", "composition", "sketch", "character", "tile", "sprites", "transparent", "reference", "character-swap", "reference-video", "first-last",
         "voiceover", "music", "sfx", "extend", "restyle", "stabilize", "tracking", "captions", "narration", "soundtrack", "storyboard", "multi-shot", "upscale"];
     private const string Intake = """
         You are Kai Nakoa, a generative artist specializing in ComfyUI. A visual:slug is a saved
@@ -32,7 +32,7 @@ public sealed partial class GenerativeArtistAgent
         To extend an existing video with new motion use action animate and technique extend.
         Describe only the continuation starting from the final frame. Distinguish extension from looping.
         For normal generation or local edits leave technique empty. For specialized generation only, choose
-        a technique from inpaint, outpaint, remove-background, replace-background, pose, depth, sketch, character,
+        a technique from inpaint, outpaint, remove-background, replace-background, pose, depth, composition, sketch, character,
         tile, sprites, transparent, reference, character-swap, reference-video, first-last, extend, restyle, stabilize, tracking, captions, narration,
         soundtrack, voiceover, music, sfx, storyboard, multi-shot, upscale. Select upscale only for explicit AI super-resolution.
         For an existing still use edit with remove-background for a transparent cutout, or edit
@@ -66,8 +66,16 @@ public sealed partial class GenerativeArtistAgent
         Animate between two supplied endpoint images with first-last. For a new video with generated
         music or environmental audio choose video with soundtrack, for spoken words choose narration.
         For dedicated audio workflows use voiceover for a narrated video, music for a musical score
-        and sfx for sound effects. Preserve quoted narration verbatim. For a strict pose map or
-        depth map choose edit with pose or depth respectively. Never substitute a plain reference.
+        and sfx for sound effects. Preserve quoted narration verbatim.
+        When asked to transfer body posture from a guide use pose, to match
+        distance and spatial layers use depth, to trace the layout, contours or framing use composition.
+        Use one still photo or prepared map. Choose edit for a new image, animate for a new video.
+        Keep the requested technique even when changing style or subject. A mention of depth of field,
+        a character swap preserving a pose or a prompt describing a composition alone is not control.
+        Ask for clarification if multiple guide techniques are requested. Omit control settings from the prompt.
+        For spatial guides, leave posture, positions and actions unspecified unless supplied in the brief.
+        You cannot see the guide. Do not invent its geometry or an action such as riding a bicycle.
+        For audio requests only:
         Describe both the sound and the visuals in prompt. These are experimental synchronized video
         soundtracks, never guarantee exact speech or promise a standalone audio file. For existing clips
         with explicit timed caption text use finish. Never claim automatic transcription.
@@ -253,20 +261,15 @@ public sealed partial class GenerativeArtistAgent
             if (choice.Action is "reply" or "clarify") return choice.Reply!;
             if (sceneWithIdentity && choice.Technique!="character-swap")
                 return "Use the attached scene with a character replacement, or send the profile without attachments.";
-            choice=DirectReferences(choice,hasProfile);
+            choice=DirectReferences(choice,hasProfile,current);
             if (choice.Action != "review" && Regex.IsMatch(current, @"(?i)^\s*(?:please\s+)?outpaint\b"))
                 choice=choice with { Action="edit", Technique="outpaint" };
-            else if (choice.Action is "image" or "edit" && Regex.IsMatch(current,@"(?i)\b(?:strict pose|pose map|depth map|controlnet)\b"))
-            {
-                if (attached.Length != 1 || !IsImage(attached[0])) return "Attach one pose or depth control image.";
-                choice=choice with { Action="edit", Technique=Regex.IsMatch(current,@"(?i)\bdepth\b") ? "depth" : "pose" };
-            }
             if (choice.Action is "video" or "animate")
             {
                 var dedicated = Regex.Match(current,@"(?i)\b(?:audio|workflow)\s*:\s*(voiceover|music|sfx)\b");
                 if (dedicated.Success) choice = choice with { Technique=dedicated.Groups[1].Value.ToLowerInvariant() };
             }
-            if (attached.Length>0 && choice.Action=="edit" && choice.Technique is "character" or "sketch" or "pose" or "depth" &&
+            if (attached.Length>0 && choice.Action=="edit" && choice.Technique is "character" or "sketch" &&
                 !Regex.IsMatch(current,@"\b(strict|controlnet|exact pose|pose map|depth map)\b",RegexOptions.IgnoreCase))
                 choice=choice with { Technique="reference" };
             if (choice.Technique=="first-last" && attached.Length==2) choice=choice with { Action="animate" };
@@ -349,7 +352,8 @@ public sealed partial class GenerativeArtistAgent
                 ? " I will resize the render to the requested dimensions." : "";
             var delay = exportPlan.DelayMinutes>0 ? $" Scheduled to start in {exportPlan.DelayMinutes} minutes." : "";
             if (request.Technique=="first-last" && ids?.Length!=2) return "Select a first and a last frame.";
-            var direction = request.Technique=="character-swap" ? " I'll keep the first scene and use the second character." :
+            var direction = request.Production?.Control is { } guide ? $" I'll use the {guide.Kind} guide at strength {guide.Strength:0.##}. The match may vary." :
+                request.Technique=="character-swap" ? " I'll keep the first scene and use the second character." :
                 request.Technique=="reference-video" ? " I'll use the images as visual guides. The opening frame can vary." :
                 request.Technique=="reference" ? " I'll use visual references. Exact identity and pose can vary." : "";
             var motion = follow ? " I'll reframe using six sampled positions." : "";
@@ -360,7 +364,7 @@ public sealed partial class GenerativeArtistAgent
 
     private static string[] ReferenceNames(string brief)
     {
-        var matches = Regex.Matches(brief, @"(?i)\b(?:reference|character|style|pose|composition|subject|lighting)\s*[:=]?\s*[""\u201c]([^""\u201d\r\n]{1,128})[""\u201d]");
+        var matches = Regex.Matches(brief, @"(?i)\b(?:reference|character|style|pose|depth|composition|subject|lighting)\s*[:=]?\s*[""\u201c]([^""\u201d\r\n]{1,128})[""\u201d]");
         var names = matches.Select(x=>x.Groups[1].Value.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (names.Length > 4 || names.Any(string.IsNullOrWhiteSpace))
             throw new ArgumentException("Choose one to four named references.");
@@ -394,8 +398,21 @@ public sealed partial class GenerativeArtistAgent
     private static bool IsVideo(CommunicationAttachment a) => a.ContentType is "video/mp4" or "video/webm" or "image/gif";
     private static bool IsMedia(CommunicationAttachment a) => IsImage(a) || IsVideo(a);
 
-    private static Intent DirectReferences(Intent choice, bool hasProfile)
+    private static bool Spatial(string? technique) => technique is "pose" or "depth" or "composition";
+
+    private static Intent DirectReferences(Intent choice, bool hasProfile, string brief)
     {
+        if (choice.Action is "image" or "video" or "edit" or "animate")
+        {
+            var modes = Regex.Matches(brief, @"(?i)\b(?:control(?:net)?\s*[:=]\s*(?<kind>[\w-]+)|(?:strict|exact)\s+(?<kind>pose|composition|depth)|(?<kind>pose|depth|composition|edge)\s+(?:map|control)\b)")
+                .Select(m => m.Groups["kind"].Value.ToLowerInvariant()).Select(k => k == "edge" ? "composition" : k).Distinct().ToArray();
+            if (modes.Length > 1 || modes.Length == 1 && (!Spatial(modes[0]) ||
+                choice.Technique is "character-swap" or "first-last" or "inpaint"))
+                throw new ArgumentException("Select one control per render: pose, depth or composition.");
+            var kind = modes.SingleOrDefault() ?? choice.Technique;
+            if (Spatial(kind))
+                return choice with { Action = choice.Action is "video" or "animate" ? "animate" : "edit", Technique = kind };
+        }
         if (!hasProfile || choice.Action=="review" || choice.Technique=="character-swap") return choice;
         if (choice.Action is "video" or "animate" && choice.Technique is null or "reference" or "reference-video" or "character")
             return choice with { Action="animate", Technique="reference-video" };
@@ -414,6 +431,19 @@ public sealed partial class GenerativeArtistAgent
         var request = ExportPlanner.Build(extend ? "animate" : choice.Action, choice.Prompt!, timedCaption ? "Export as mp4" : text, project, item, sources, sourceVideo,
             stabilize:choice.Technique=="stabilize", preserveSourceSize: IsImageTool(choice.Technique) && sources?.Length > 0)
             with { Brief=text, Technique = choice.Action == "finish" || extend ? null : choice.Technique };
+        if (Spatial(choice.Technique))
+        {
+            if (sourceVideo || sources?.Length != 1)
+                throw new ArgumentException("Supply one still photo or one prepared guide map for spatial control.");
+            var values = Regex.Matches(text, @"(?i)\bstrength\s*[:=]\s*([^\s;]*)");
+            double strength = 1;
+            if (values.Count > 1 || values.Count == 1 && !double.TryParse(values[0].Groups[1].Value.TrimEnd('.',','),
+                NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out strength))
+                throw new ArgumentException("Give one strength above 0 and up to 2, for example strength:0.8.");
+            var prepared = Regex.IsMatch(text, @"(?i)\b(?:(?:pose|composition|edge|depth|prepared)\s+map|prepared\s+guide)\b");
+            var plan = request.Production ?? new MediaProduction([new()]);
+            request = request with { Production = plan with { LocalOnly = true, Control = new(choice.Technique!, prepared, strength) } };
+        }
         if (choice.Action=="finish" && sourceVideo)
         {
             var matches=Regex.Matches(text,@"(?i)\b(?:caption|subtitle)\s+(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:s|seconds?)?\s*[""\u201c]([^""\u201d]{1,200})[""\u201d]");

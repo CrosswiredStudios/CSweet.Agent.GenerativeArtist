@@ -5,7 +5,7 @@ Kai Nakoa creates and edits images and videos through connected media providers 
 | Setting | Value |
 | --- | --- |
 | Agent ID | `com.csweet.generative-artist` |
-| Agent version | `1.4.0` |
+| Agent version | `1.5.0` |
 | Role | `artist` (core artist family; also fills `game-artist` seats) |
 | Specializations | `generative-media`, `image-generation`, `video-generation`, `comfyui` |
 | Capabilities | `generative-art.create.v1`, `generative-art.result.v1`, `generative-art.storyboard.v1`, `work.execution.run` |
@@ -57,7 +57,30 @@ Message Kai directly to create a still or clip, revise a single attached image, 
 
 Use a Headquarters build with conversation media origins, completion events and runtime media waits. The optional live harness uses KAI_LIVE=1, CSWEET_TEST_MODEL_URL and CSWEET_TEST_MODEL_MODEL for the four Chat_restarts_and_delivers_once cases.
 
-## Media production in 1.4.0
+## Pose, depth and composition in 1.5.0
+
+Send one clear PNG, JPEG or WebP guide, or use an approved reference in the same conversation.
+
+| Goal | Example |
+| --- | --- |
+| Match a person's posture | Create a watercolor dancer matching this pose. control:pose strength:0.9 |
+| Preserve distances | Keep the depth layers of this photo and turn the street into a winter market. control:depth |
+| Preserve outlines and framing | Create a five-second video of this market at night. Match its composition. control:composition |
+| Supply an existing map | Use this prepared edge map to paint a coastal village. |
+
+Mention a pose map, depth map or edge map to skip guide extraction. A raw photo uses person keypoints, estimated depth or detected edges.
+Use one control at a time. Strength defaults to 1 and must be greater than zero and at most 2. Use a similar aspect ratio and a clearly visible
+person for pose. The same guide applies throughout a video. Results can vary in identity, limb placement and detail.
+For a reusable profile, supply one approved reference whose role matches the control. Add the control selector to the request.
+
+For `generative-art.create.v1`, include one authorized source ID and `production` such as
+`{"exports":[{"width":1024,"height":576}],"control":{"kind":"depth","prepared":false,"strength":0.85}}`.
+Choose image or video as the media kind. Kai routes to enabled local control-to-image or control-to-video editing operations from Headquarters.
+Configure the [H3 control workflows](https://github.com/CrosswiredStudios/C-Sweet/tree/main/samples/comfyui/minimax-h3) with output 9.
+A legacy tagged local image workflow supports a prepared pose or depth map at default strength on older hosts.
+Ordinary references, character swaps, keyframes, audio and multiple variants are separate requests.
+
+## Media production in 1.5.0
 
 Install Headquarters with the media.production.v1 catalog entry and FFmpeg and FFprobe on the worker PATH. Configure an editing operation even for a local edit. Headquarters checks access through that operation and skips the provider call for a mechanical transform. The reasoning model still handles conversation. Use a vision-capable model for review and smart cropping.
 

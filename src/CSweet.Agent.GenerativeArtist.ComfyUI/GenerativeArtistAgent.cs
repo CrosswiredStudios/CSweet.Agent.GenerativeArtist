@@ -14,7 +14,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
     public const string CreateCapability = "generative-art.create.v1";
     public const string ResultCapability = "generative-art.result.v1";
     public const string Id = "com.csweet.generative-artist";
-    public const string AgentVersion = "1.4.0";
+    public const string AgentVersion = "1.5.0";
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web)
     {
@@ -90,9 +90,21 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         }
         var profile = CreativeProfiles.Apply(Settings.GetString("creativeProfiles"),input.WorkstreamId,input.Brief,input.Production);
         input = input with { Production = profile.Production };
+        var control = input.Production?.Control ?? (Spatial(input.Technique) ? new SpatialControl(input.Technique!) : null);
+        if (control != null)
+        {
+            if (input.Technique != null && input.Technique != control.Kind ||
+                input.SourceAssetIds is not { Count:1 } || input.SourceAssetIds[0] == Guid.Empty ||
+                input.MediaKind == "image" && input.DurationSeconds.HasValue ||
+                profile.References.Length > 0 && (profile.References.Length != 1 || profile.References[0].Role != control.Kind))
+                return AgentWorkResult.Failure("Choose one matching guide still and one control technique.");
+            var guided = (input.Production ?? new MediaProduction([new()])) with { Control = control, LocalOnly = true };
+            control.Validate(guided, input.SourceAssetIds.Count);
+            input = input with { Technique = null, Production = guided };
+        }
         bool swap = input.Technique=="character-swap" || input.Production?.ImageTool=="character-swap";
         bool refVideo = input.Technique=="reference-video" || input.Production?.ReferenceVideo==true ||
-            input.MediaKind==ArtMediaKinds.Video && profile.References.Length>0;
+            control == null && input.MediaKind==ArtMediaKinds.Video && profile.References.Length>0;
         if (swap && (input.MediaKind!="image" || input.SourceAssetIds is not { Count:2 } || input.SourceAssetIds.Contains(Guid.Empty) ||
             input.Technique is not (null or "character-swap") || input.Production?.ImageTool is not (null or "character-swap")))
             return AgentWorkResult.Failure("Supply the scene first and the replacement character second for a still image.");
@@ -134,7 +146,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                     profile.Verify(i,grant.Sha256);
                 }
             }
-            if (!swap && !refVideo) input=input with { Technique="reference" };
+            if (!swap && !refVideo && control == null) input=input with { Technique="reference" };
         }
         if (input.Production?.DelayMinutes is < 0 or > 1440)
             return AgentWorkResult.Failure("Choose a delay from 0 to 1440 minutes.");
@@ -144,9 +156,6 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         if (input.Production is { } plan && (plan.Exports is not { Count: >= 1 and <= 4 } ||
             plan.Exports.Any(e=>e==null) || plan.Variants is < 1 or > 4 || plan.Exports.Count * plan.Variants > budget))
             return AgentWorkResult.Failure($"This installation allows at most {budget} outputs per request.");
-        if (input.Technique is "pose" or "depth" &&
-            (input.SourceAssetIds is not { Count: 1 } || input.MediaKind != "image"))
-            return AgentWorkResult.Failure("Attach one matching pose or depth control map for an image edit.");
         if (input.Technique is "voiceover" or "music" or "sfx")
         {
             if (input.MediaKind != "video" || input.Production?.Local == true ||
@@ -235,7 +244,16 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
             (!motion || support.TryGetProperty("videoMotion",out var enabled) && enabled.ValueKind == JsonValueKind.True) &&
             (input.Production?.Local == true || !localOnly ||
                 support.TryGetProperty("localProvider",out var local) && local.ValueKind == JsonValueKind.True));
-        var feature = swap ? "characterSwapOperations" : refVideo ? "referenceVideoOperations" :
+        // Older installations can still send an already prepared map to an explicitly tagged workflow.
+        if (control is { Prepared:true, Strength:1, Kind:"pose" or "depth" } && input.MediaKind == "image" &&
+            !providers.Any(p => p.ConfigurationSchemas.ValueKind == JsonValueKind.Object &&
+                p.ConfigurationSchemas.TryGetProperty("media.production.v1", out var schema) &&
+                schema.ValueKind == JsonValueKind.Object && schema.TryGetProperty("controlOperations", out _)))
+        {
+            input = input with { Technique = control.Kind, Production = input.Production! with { Control = null } };
+            control = null;
+        }
+        var feature = control != null ? "controlOperations" : swap ? "characterSwapOperations" : refVideo ? "referenceVideoOperations" :
             input.Production?.ContinuousShots == true ? "continuousOperations" :
             input.Production is { FirstLast:true } or { GenerateAudio:true } ? "motionOperations" :
             input.Production?.Shots!=null ? "sequenceOperations" :
@@ -248,7 +266,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                     ? ids.EnumerateArray().Where(x=>x.ValueKind == JsonValueKind.String && x.TryGetGuid(out _)).Select(x=>x.GetGuid()).ToHashSet() : [];
                 return p with { Operations=p.Operations.Where(o=>eligible.Contains(o.Id)).ToArray() };
             }).Where(p=>p.Operations.Any(o=>o.OperationTypeKey==operationTypeKey));
-        if (!swap && !refVideo)
+        if (!swap && !refVideo && control == null)
         {
             // Dedicated models are never candidates for a normal edit, even if marked default.
             candidates=candidates.Select(p =>
@@ -257,7 +275,7 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                     !p.ConfigurationSchemas.TryGetProperty("media.production.v1",out var schema) ||
                     schema.ValueKind!=JsonValueKind.Object) return p;
                 var dedicated = new HashSet<Guid>();
-                foreach (var name in new[] { "characterSwapOperations","referenceVideoOperations" })
+                foreach (var name in new[] { "characterSwapOperations","referenceVideoOperations","controlOperations" })
                     if (schema.TryGetProperty(name,out var ids) && ids.ValueKind==JsonValueKind.Array)
                         foreach (var id in ids.EnumerateArray())
                             if (id.ValueKind==JsonValueKind.String && id.TryGetGuid(out var value)) dedicated.Add(value);
@@ -273,6 +291,8 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
                 .Where(p => p.Operations.Any(o => o.OperationTypeKey == operationTypeKey));
         }
         var provider = SelectProvider(candidates, operationTypeKey);
+        if (provider is null && control != null)
+            return AgentWorkResult.Failure($"Enable the local ComfyUI control-to-{input.MediaKind} editing workflow for {control.Kind} guidance.");
         if (provider is null && (swap || refVideo))
             return AgentWorkResult.Failure(swap ? "Enable the local ComfyUI character-swap image editing workflow in Headquarters." :
                 "Enable the local ComfyUI reference-to-video editing workflow in Headquarters.");
@@ -302,7 +322,8 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
         }
         await context.ReportProgressAsync(new { stage = "writing-prompt", message = "Turning the brief into a prompt." }, cancellationToken);
         var settings = Settings;
-        var draft = swap ? SwapDirection(swapInstructions ?? input.Brief) : prompt ?? (input.Production?.Local == true || (imageTool is "cutout" or "upscale2x" or "upscale4x") && input.SourceAssetIds?.Count == 1 ? PromptWriter.Fallback(input.Brief) : await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
+        var draft = control != null ? ControlDirection(control, input.Brief) :
+            swap ? SwapDirection(swapInstructions ?? input.Brief) : prompt ?? (input.Production?.Local == true || (imageTool is "cutout" or "upscale2x" or "upscale4x") && input.SourceAssetIds?.Count == 1 ? PromptWriter.Fallback(input.Brief) : await PromptWriter.WriteAsync(context, settings.GetGuid("llmProviderId"), settings.GetString("llmModel"),
             input.MediaKind, input.Brief, cancellationToken));
 
         var brand = (Settings.GetString("brandGuidance")+" "+profile.Guidance+" "+profile.OrderedGuidance).Trim();
@@ -371,6 +392,20 @@ public sealed partial class GenerativeArtistAgent : CSweetAgentBase
 
     // Intake classifies the edit without seeing pixels. Never use an inferred pose or wardrobe
     // from that draft as evidence about the scene. Leave visual interpretation to H3.
+    private static PromptDraft ControlDirection(SpatialControl control, string brief)
+    {
+        // Intake has no pixels. An embellished action can override a standing or seated skeleton.
+        var instruction = control.Kind switch
+        {
+            "pose" => "Match the guide's posture and limb positions.",
+            "depth" => "Keep the guide's spatial depth, subject distances and foreground and background layers.",
+            _ => "Follow the guide's outlines, framing and relative placement of subjects."
+        };
+        var direction = System.Text.RegularExpressions.Regex.Replace(brief,
+            @"(?i)\b(?:control(?:net)?|strength|character|visual|profile|campaign|product|preset)\s*[:=]\s*[\w.-]+|<(?:Picture|Video|Audio) \d+>", " ").Trim();
+        return PromptWriter.Fallback($"{instruction} {direction}");
+    }
+
     private static PromptDraft SwapDirection(string brief)
     {
         var direction=System.Text.RegularExpressions.Regex.Replace(brief,

@@ -100,7 +100,7 @@ internal static class CreativeProfiles
                 {
                     if (reference == null || string.IsNullOrWhiteSpace(reference.Name) || reference.Name.Length>128 ||
                         reference.Name.Any(char.IsControl) || reference.Name.Trim()!=reference.Name ||
-                        reference.Role is not ("identity" or "outfit" or "product" or "environment" or "style" or "composition" or "lighting" or "pose") ||
+                        reference.Role is not ("identity" or "outfit" or "product" or "environment" or "style" or "composition" or "lighting" or "pose" or "depth") ||
                         reference.Sha256 != null && !Regex.IsMatch(reference.Sha256,@"\A[0-9A-Fa-f]{64}\z"))
                         throw new ArgumentException("Check the visual profile's reference names, roles and optional SHA-256 hashes.");
                     if (references.Count>=4 || references.Any(r => string.Equals(r.Name,reference.Name,StringComparison.OrdinalIgnoreCase)))
